@@ -115,6 +115,11 @@ N_ARCHIVES_BEFORE=$(ls "$C1B"/*.tar.gz 2>/dev/null | wc -l)   # sync may auto-ba
 c1_out="$SB/c1-run.out"
 (
     ulimit -f 64
+    # gzip dies on SIGXFSZ when it blows the write cap; wherever core
+    # dumps are enabled that leaves a `core` file in the CWD of the
+    # caller (repo root on a developer box). Cores belong to the
+    # debugger, not the working tree — suppress them for the probe.
+    ulimit -c 0
     export HOME="$SB/c1-home" OBS_CONFIG="$SB/c1-home/.config/ob-sync/config" \
         OBS_VAULT="$C1V" OBS_BACKUP_DIR="$C1B" OBS_LOG='' \
         GIT_CONFIG_GLOBAL="$SB/c1-home/.gitconfig" OBS_REMOTE="$C1R"

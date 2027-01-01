@@ -58,6 +58,16 @@ the README that recommended piping them into `bash`) pulled the moving
   es/fa) and the docs site no longer recommend `curl … | bash`: every
   documented install path downloads a pinned release and checks its
   checksum first.
+- **The test harness no longer leaks into the working tree** —
+  `tests/fuzz-human-C2.sh` deliberately feeds the tool garbage
+  RELATIVE paths (`OBS_LOG`, `OBS_BACKUP_DIR`, …) and the tool
+  correctly writes to what it is given, so a run launched from the
+  repository root littered hostile filenames like `new\nline` and
+  `quote'and"double` into the tree. The suite now runs with its CWD
+  inside the throwaway sandbox, and `tests/system-probe-C3.sh`
+  suppresses core dumps in its disk-full probe (gzip dies on SIGXFSZ
+  at the 64 KiB write cap and left a `core` file wherever the caller
+  stood).
 
 ## [9.6.4] — Found by the marathon
 

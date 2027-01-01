@@ -33,6 +33,14 @@ SB="$(mktemp -d "${TMPDIR:-/tmp}/ob-sync-fuzz-XXXXXX")" \
 mkdir -p "$SB/tmp"
 export TMPDIR="$SB/tmp"
 trap 'rm -rf -- "$SB"' EXIT
+# Confine the fuzz to its sandbox: the F1 garbage values are deliberately
+# RELATIVE paths, and the tool correctly writes to whatever it is given —
+# so a run launched from the repository root (the documented invocation)
+# littered hostile filenames like `new\nline` and `quote'and"double` into
+# the working tree. One cd and every relative path the fuzz invents dies
+# inside the throwaway sandbox, swept by the trap above. All suite paths
+# ($OB, $BASE, the remotes) are absolute, so nothing else moves.
+cd -- "$SB"
 
 FUZZ_SEED="${1:-20261010}"
 RANDOM="$FUZZ_SEED"
