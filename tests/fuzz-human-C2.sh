@@ -40,7 +40,7 @@ trap 'rm -rf -- "$SB"' EXIT
 # the working tree. One cd and every relative path the fuzz invents dies
 # inside the throwaway sandbox, swept by the trap above. All suite paths
 # ($OB, $BASE, the remotes) are absolute, so nothing else moves.
-cd -- "$SB"
+cd -- "$SB" || exit 1
 
 FUZZ_SEED="${1:-20261010}"
 RANDOM="$FUZZ_SEED"

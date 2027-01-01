@@ -6,7 +6,7 @@
 #
 # ─────────────────────────────────────────────────────────────────────────────
 #
-#   Version   : 9.6.4
+#   Version   : 9.6.5
 #   Author    : Soroush Chegini
 #   License   : MIT
 #   Repository: https://github.com/CheginiSoroush/obsidian-sync-scripts
@@ -35,7 +35,7 @@
 #                             helpers, never in forks of this script
 #       · Graceful failure  — errors report and return; nothing exits silently
 #
-#   SECURITY FIXES — 2026-12-27 audit (this branch, unreleased)
+#   RELEASE NOTES — 9.6.5 (the 2026-12-27 audit closes)
 #     · the vault identity file can only PROPOSE a remote, never impose
 #       one: an origin change (or a restore from a missing origin) now
 #       passes the strict card allowlist (https://, git@<host>:<path>,
@@ -559,7 +559,7 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
 #  2. CONFIGURATION (every value can be overridden via environment)
 # ═════════════════════════════════════════════════════════════════════════════
 
-readonly VERSION="9.6.4"
+readonly VERSION="9.6.5"
 
 # ── Platform detection ──────────────────────────────────────────────────────
 # Termux exports TERMUX_VERSION in every session; desktop shells never do.

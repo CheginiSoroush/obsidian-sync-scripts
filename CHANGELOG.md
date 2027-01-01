@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versioning follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased] — Security hardening (2026-12-27 audit)
+## [9.6.5] — Security hardening (the 2026-12-27 audit)
 
 Three findings from the 2026-12-27 security audit, closed together: the
 vault identity file could rewire the git remote silently, the
@@ -53,7 +53,7 @@ the README that recommended piping them into `bash`) pulled the moving
   success.
 - **Installers pulled the moving `main` branch** — `desktop/install.sh`
   and `mobile/install.sh` now download a pinned release tag
-  (`v9.6.4`) and verify the SHA-256 sidecar before installing; a
+  (`v9.6.5`) and verify the SHA-256 sidecar before installing; a
   tampered download is refused and nothing is written. The READMEs (en/
   es/fa) and the docs site no longer recommend `curl … | bash`: every
   documented install path downloads a pinned release and checks its

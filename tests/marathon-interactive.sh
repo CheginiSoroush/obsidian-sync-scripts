@@ -624,7 +624,7 @@ else
     bad "M10a: rc=$m10a — $(tail -1 "$SB/m10a.log")"
 fi
 # M10b — older release: never downgrade (fresh copy: M10a legitimately
-# replaced BIN8 with the 9.6.4 stub — that is self-update WORKING)
+# replaced BIN8 with the current-version stub — that is self-update WORKING)
 BIN8B="$SB/bin/ob-sync-upd-b"
 cp "$OB_SRC" "$BIN8B"; chmod 755 "$BIN8B"
 mk_payload "$SB/pold" "9.6.0"
@@ -647,10 +647,12 @@ else
     bad "M10c: rc=$m10c — $(tail -1 "$SB/m10c.log")"
 fi
 # M10d — a copy inside the git checkout is NEVER overwritten
-mk_payload "$SB/p965" "9.6.5"
+# (payload must be strictly NEWER than the running tool — NEXT_VER, never
+# a hardcoded release number: the guard only fires for an upgrade)
+mk_payload "$SB/pnewer" "$NEXT_VER"
 git_st() { git -C "$REPO" status --porcelain bin/ob-sync 2>/dev/null; }
 st_before="$(git_st)"
-env -u OB_NO_SELFUPDATE OB_UPDATE_URL="file://$SB/p965/ob-sync" bash "$OB_SRC" update >"$SB/m10d.log" 2>&1; m10d=$?
+env -u OB_NO_SELFUPDATE OB_UPDATE_URL="file://$SB/pnewer/ob-sync" bash "$OB_SRC" update >"$SB/m10d.log" 2>&1; m10d=$?
 st_after="$(git_st)"
 # the working tree may legitimately carry uncommitted dev changes — the
 # contract is only that the UPDATE touched nothing

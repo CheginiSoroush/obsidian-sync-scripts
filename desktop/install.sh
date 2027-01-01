@@ -15,7 +15,7 @@ set -euo pipefail
 
 # Pinned release tag — both the core script and its .sha256 sidecar are
 # attached to this exact tag. Bump on each release.
-RELEASE_TAG="v9.6.4"
+RELEASE_TAG="v9.6.5"
 RELEASE_BASE="https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/$RELEASE_TAG"
 
 ok()   { printf '\033[92m[ OK ]\033[0m %s\n' "$1"; }

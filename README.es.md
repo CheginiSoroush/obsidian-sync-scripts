@@ -92,11 +92,11 @@ La mayoría se rinde y reza. **Tú no tienes por qué.**
 ```bash
 pkg install curl
 
-# Download the pinned release (v9.6.4), verify its SHA-256, then install —
+# Download the pinned release (v9.6.5), verify its SHA-256, then install —
 # nothing becomes executable before the checksum matches:
 cd "$PREFIX/bin" && \
-curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.4/ob-sync && \
-curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.4/ob-sync.sha256 && \
+curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.5/ob-sync && \
+curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.5/ob-sync.sha256 && \
 sha256sum -c ob-sync.sha256 && \
 chmod +x ob-sync
 
@@ -120,14 +120,14 @@ Alternativa sin clonar — mismo release fijado, misma verificación de checksum
 ```bash
 # Linux
 mkdir -p ~/.local/bin && cd ~/.local/bin && \
-curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.4/ob-sync && \
-curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.4/ob-sync.sha256 && \
+curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.5/ob-sync && \
+curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.5/ob-sync.sha256 && \
 sha256sum -c ob-sync.sha256 && chmod +x ob-sync
 
 # macOS (shasum en lugar de sha256sum)
 mkdir -p ~/.local/bin && cd ~/.local/bin && \
-curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.4/ob-sync && \
-curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.4/ob-sync.sha256 && \
+curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.5/ob-sync && \
+curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.5/ob-sync.sha256 && \
 shasum -a 256 -c ob-sync.sha256 && chmod +x ob-sync
 ```
 
