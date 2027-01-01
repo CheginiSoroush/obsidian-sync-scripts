@@ -202,11 +202,20 @@ run "B1 sync survives a CRLF identity card" 0 \
 assert "B1 origin stays clean" \
     bash -c "[[ \"\$(git -C '$SB/ueB1-vault' remote get-url origin 2>/dev/null)\" == '$SB/ueB1.git' ]]"
 
-# B2 — the STUCK state: origin itself was already corrupted by the old
-# CRLF bug. The card (parsed clean now) must heal origin back.
+# B2 — the STUCK state, 2026-12-27 edition: origin itself was already
+# corrupted by the old CRLF bug and the card (parsed clean now)
+# PROPOSES the heal. A card proposal is never applied unattended — and
+# here it is refused (a path is not an allowed card form) while the
+# corrupted origin CONTRADICTS the operator's own record, so the run
+# fails closed. One explicit `ob-sync remote <url>` heals everything.
 git -C "$SB/ueB1-vault" remote set-url origin "$(printf '%s\r' "$SB/ueB1.git")"
-run "B2 sync heals a CR-corrupted origin from the card" 0 \
+run "B2 unattended sync refuses the card's heal and fails closed" 1 \
     env OBS_VAULT="$SB/ueB1-vault" "$OB" sync -y
+expect_out "B2 the refusal is on the record" "refused"
+assert "B2 origin untouched by the refusal" \
+    bash -c "[[ \"\$(git -C '$SB/ueB1-vault' remote get-url origin 2>/dev/null)\" != '$SB/ueB1.git' ]]"
+run "B2 explicit 'remote' heals the corrupted origin" 0 \
+    env OBS_VAULT="$SB/ueB1-vault" "$OB" remote "$SB/ueB1.git"
 assert "B2 origin healed clean" \
     bash -c "[[ \"\$(git -C '$SB/ueB1-vault' remote get-url origin 2>/dev/null)\" == '$SB/ueB1.git' ]]"
 
@@ -256,38 +265,51 @@ run "B7 sync survives .ob-sync-as-a-file" 0 \
     env OBS_VAULT="$SB/ueB7-vault" "$OB" sync -y
 expect_out "B7 the skip is announced" "Cannot create .*identity not saved"
 
-# B8 — typo'd remote in the card: FAIL HONESTLY, keep the local commit,
-# keep the pre-sync backup, and surface git's own words.
+# B8 — typo'd remote in the card, 2026-12-27 edition: the card is only
+# a PROPOSAL now, so a typo'd card can neither break the sync nor
+# re-point the vault. The proposal is refused on the record, the sync
+# proceeds against the operator-agreed origin, and the local work
+# lands on the REAL remote with its pre-sync backup intact.
 git init -q --bare "$SB/ueB8.git"
 mkdir -p "$SB/ueB8-vault"
 printf '# b8\n' > "$SB/ueB8-vault/note.md"
 env OBS_REMOTE="$SB/ueB8.git" OBS_VAULT="$SB/ueB8-vault" "$OB" init -y >/dev/null 2>&1
 sed -i "s#REMOTE=.*#REMOTE=$SB/typo-does-not-exist.git#" "$SB/ueB8-vault/.ob-sync/config"
 printf 'more work\n' >> "$SB/ueB8-vault/note.md"
-run "B8 sync fails honestly on a typo'd remote" 1 \
+run "B8 sync stays green despite the typo'd card proposal" 0 \
     env OBS_VAULT="$SB/ueB8-vault" "$OB" sync -y
-expect_out "B8 git's own error is surfaced" "git said|does not appear to be a git repository|fetch_failed"
-assert "B8 local work survives the failed push" \
-    bash -c "git -C '$SB/ueB8-vault' log -1 --format=%s 2>/dev/null | grep -q ."
+expect_out "B8 the refusal is on the record" "refused"
+assert "B8 the typo never became origin" \
+    bash -c "[[ \"\$(git -C '$SB/ueB8-vault' remote get-url origin 2>/dev/null)\" == '$SB/ueB8.git' ]]"
 assert "B8 pre-sync backup still taken" \
     bash -c "ls '$SB/backups'/pre-sync-*.tar.gz >/dev/null 2>&1"
+assert "B8 the real remote received the work" \
+    bash -c "git -C '$SB/ueB8.git' log -1 --format=%s 2>/dev/null | grep -q ."
 
-# B9 — the anti-cross-vault guarantee: a user hand-edits 'origin' to a
-# FOREIGN repo, but the card still points home. The card travels with
-# the vault and expresses the vault's intent — the foreign repo must
-# receive NOTHING.
+# B9 — the anti-cross-vault guarantee, 2026-12-27 edition: a user (or
+# an attacker) hand-edits 'origin' to a FOREIGN repo, but the card
+# still points home. The card can no longer re-point silently (audit),
+# so its proposal is refused — and because the current origin
+# CONTRADICTS the operator's own record, the run fails closed: the
+# unresolved disagreement pushes NOWHERE, the foreign repo receives
+# NOTHING, and the way home is one explicit command.
 git init -q --bare "$SB/ueB9-mine.git"
 git init -q --bare "$SB/ueB9-foreign.git"
 mkdir -p "$SB/ueB9-vault"
 printf '# b9\n' > "$SB/ueB9-vault/note.md"
 env OBS_REMOTE="$SB/ueB9-mine.git" OBS_VAULT="$SB/ueB9-vault" "$OB" init -y >/dev/null 2>&1
 git -C "$SB/ueB9-vault" remote set-url origin "$SB/ueB9-foreign.git"
-run "B9 sync follows the card, not the hijacked origin" 0 \
+run "B9 sync fails closed on the unresolved disagreement" 1 \
     env OBS_VAULT="$SB/ueB9-vault" "$OB" sync -y
-assert "B9 origin re-aligned to the card" \
-    bash -c "[[ \"\$(git -C '$SB/ueB9-vault' remote get-url origin 2>/dev/null)\" == '$SB/ueB9-mine.git' ]]"
+expect_out "B9 the refusal is on the record" "refused"
 assert "B9 the foreign repo stayed EMPTY" \
     bash -c "! git -C '$SB/ueB9-foreign.git' rev-parse refs/heads/main >/dev/null 2>&1"
+assert "B9 the hijacked origin is intact (no silent re-point either way)" \
+    bash -c "[[ \"\$(git -C '$SB/ueB9-vault' remote get-url origin 2>/dev/null)\" == '$SB/ueB9-foreign.git' ]]"
+run "B9 explicit 'remote' points the vault home" 0 \
+    env OBS_VAULT="$SB/ueB9-vault" "$OB" remote "$SB/ueB9-mine.git"
+run "B9 sync is green against the real remote" 0 \
+    env OBS_VAULT="$SB/ueB9-vault" "$OB" sync -y
 assert "B9 the real repo received the vault" \
     bash -c "git -C '$SB/ueB9-mine.git' ls-tree -r --name-only refs/heads/main 2>/dev/null | grep -qF 'note.md'"
 
@@ -321,17 +343,23 @@ expect_out "B11 the remedy points at repair/init" "ob-sync repair|ob-sync init"
 assert "B11 no .git conjured by quick" bash -c "! test -e '$SB/ueB11-vault/.git'"
 assert "B11 the note survives untouched" test -f "$SB/ueB11-vault/note.md"
 
-# B12 — the full self-heal story: the user deleted .git, and repair
-# rebuilds the repository from the vault's OWN identity card.
+# B12 — the full self-heal story, 2026-12-27 edition: the user deleted
+# .git and the card PROPOSES its remote to repair. The card channel
+# refuses the path proposal unattended (only https/git@/ssh forms may
+# be proposed by a card), so repair falls back to the operator's own
+# record — the trusted machine config — and the rebuild works. The
+# card's URL is never the one that gets cloned.
 git init -q --bare "$SB/ueB12.git"
 mkdir -p "$SB/ueB12-vault"
 printf '# b12\n' > "$SB/ueB12-vault/note.md"
 env OBS_REMOTE="$SB/ueB12.git" OBS_VAULT="$SB/ueB12-vault" "$OB" init -y >/dev/null 2>&1
 env OBS_VAULT="$SB/ueB12-vault" "$OB" sync -y >/dev/null 2>&1
 rm -rf "$SB/ueB12-vault/.git"
-run "B12 repair rebuilds .git from the identity card" 0 \
+run "B12 repair rebuilds .git (card proposal refused, operator record used)" 0 \
     env OBS_VAULT="$SB/ueB12-vault" "$OB" repair -y
-assert "B12 origin restored from the card" \
+expect_out "B12 the refusal and the fallback are both on the record" \
+    "refused.*machine-configured remote|proposal was refused"
+assert "B12 origin restored" \
     bash -c "[[ \"\$(git -C '$SB/ueB12-vault' remote get-url origin 2>/dev/null)\" == '$SB/ueB12.git' ]]"
 run "B12 sync is green again after the rebuild" 0 \
     env OBS_VAULT="$SB/ueB12-vault" "$OB" sync -y

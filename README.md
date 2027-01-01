@@ -91,7 +91,14 @@ Most people give up and hope. **You don't have to.**
 
 ```bash
 pkg install curl
-curl -fsSL https://raw.githubusercontent.com/CheginiSoroush/obsidian-sync-scripts/main/mobile/install.sh | bash
+
+# Download the pinned release (v9.6.4), verify its SHA-256, then install —
+# nothing becomes executable before the checksum matches:
+cd "$PREFIX/bin" && \
+curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.4/ob-sync && \
+curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.4/ob-sync.sha256 && \
+sha256sum -c ob-sync.sha256 && \
+chmod +x ob-sync
 
 ob-sync doctor     # 1. Verify the environment
 ob-sync init       # 2. Clone or adopt your vault (asks for your GitHub repo URL)
@@ -108,10 +115,26 @@ cd obsidian-sync-scripts
 ob-sync init && ob-sync sync   # init asks for your GitHub repo URL
 ```
 
-**💡 ob-sync keeps itself fresh.** Every interactive launch checks the latest GitHub release *before* doing anything else: a newer release is downloaded, validated (shebang + `bash -n` + embedded version) and swapped in atomically, then the run restarts on the new code. No network? It says so — `اینترنت خاموشه — network unreachable` — and continues with what it has. `ob-sync update` forces a check anytime.
+No-clone alternative — same pinned release, same checksum verification:
+
+```bash
+# Linux
+mkdir -p ~/.local/bin && cd ~/.local/bin && \
+curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.4/ob-sync && \
+curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.4/ob-sync.sha256 && \
+sha256sum -c ob-sync.sha256 && chmod +x ob-sync
+
+# macOS (shasum instead of sha256sum)
+mkdir -p ~/.local/bin && cd ~/.local/bin && \
+curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.4/ob-sync && \
+curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.4/ob-sync.sha256 && \
+shasum -a 256 -c ob-sync.sha256 && chmod +x ob-sync
+```
+
+**💡 ob-sync keeps itself fresh — verified.** Every interactive launch checks the latest GitHub release *before* doing anything else: a newer release is downloaded, verified against the SHA-256 checksum published with that release, shown with both version numbers, and installed only after you confirm. A checksum mismatch — or a missing checksum file — halts the update, and the current version keeps running untouched. `ob-sync update` forces a check anytime; `ob-sync update -y` skips the confirmation for scripts. No network? It says so — `اینترنت خاموشه — network unreachable` — and continues with what it has.
 
 > [!WARNING]
-> Piping installers into `bash` is convenient but blind. If you prefer to inspect before executing, review [`mobile/install.sh`](mobile/install.sh) or [`desktop/install.sh`](desktop/install.sh) first, or use the `git clone` method above.
+> The old `curl … | bash` one-liner is gone on purpose: piping a script straight into a shell executes whatever arrived, verified or not. Every install path above downloads a **pinned release tag** and checks its SHA-256 before anything runs. For the full installer (dependency checks, PATH help) use the `git clone` method above — or review [`mobile/install.sh`](mobile/install.sh) / [`desktop/install.sh`](desktop/install.sh) first and run exactly the file you read.
 
 ### ✨ What a Successful Sync Looks Like
 

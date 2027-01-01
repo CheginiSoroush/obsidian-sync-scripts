@@ -225,8 +225,11 @@ footer a:hover{color:var(--grn)}
           <h3>📱 Android — Termux</h3>
           <div class="step"><b>1</b><p>Install <b>Termux from F-Droid</b> (not Play Store), then install curl:</p></div>
           <div class="codeblk"><button class="copy" type="button">copy</button><pre>pkg install curl</pre></div>
-          <div class="step" style="margin-top:14px"><b>2</b><p>Run the installer:</p></div>
-          <div class="codeblk"><button class="copy" type="button">copy</button><pre>curl -fsSL https://raw.githubusercontent.com/CheginiSoroush/obsidian-sync-scripts/main/mobile/install.sh | bash</pre></div>
+          <div class="step" style="margin-top:14px"><b>2</b><p>Download the pinned release and verify its SHA-256 before installing:</p></div>
+          <div class="codeblk"><button class="copy" type="button">copy</button><pre>cd "$PREFIX/bin" &amp;&amp; \
+curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.4/ob-sync &amp;&amp; \
+curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.4/ob-sync.sha256 &amp;&amp; \
+sha256sum -c ob-sync.sha256 &amp;&amp; chmod +x ob-sync</pre></div>
           <div class="step" style="margin-top:14px"><b>3</b><p>Verify, connect your vault, open the menu:</p></div>
           <div class="codeblk"><button class="copy" type="button">copy</button><pre>ob-sync doctor     # 1. verify the environment
 ob-sync init       # 2. asks for your GitHub repo URL
@@ -241,7 +244,7 @@ cd obsidian-sync-scripts</pre></div>
           <div class="codeblk"><button class="copy" type="button">copy</button><pre>./desktop/install.sh</pre></div>
           <div class="step" style="margin-top:14px"><b>3</b><p>Init and sync:</p></div>
           <div class="codeblk"><button class="copy" type="button">copy</button><pre>ob-sync init &amp;&amp; ob-sync sync</pre></div>
-          <div class="note"><b>Blind pipes:</b> piping installers into <code style="font-family:var(--mono)">bash</code> is convenient but blind. Prefer to inspect first? Read <a href="https://github.com/CheginiSoroush/obsidian-sync-scripts/blob/main/mobile/install.sh">mobile/install.sh</a> or use the <code style="font-family:var(--mono)">git clone</code> method.</div>
+          <div class="note"><b>No blind pipes:</b> the old <code style="font-family:var(--mono)">curl … | bash</code> one-liner is gone on purpose — piping a script into a shell executes whatever arrived, verified or not. Every install path here downloads a <b>pinned release tag</b> and checks its SHA-256 before anything runs. Prefer the full installer? Use the <code style="font-family:var(--mono)">git clone</code> method, or read <a href="https://github.com/CheginiSoroush/obsidian-sync-scripts/blob/main/mobile/install.sh">mobile/install.sh</a> first and run exactly the file you read.</div>
         </div>
       </div>
     </div>
@@ -361,7 +364,7 @@ ob-sync sync      # green on the first run</pre></div>
       <p class="sub">Still stuck? The <a href="https://github.com/CheginiSoroush/obsidian-sync-scripts/blob/main/docs/TROUBLESHOOTING.md">troubleshooting guide</a> and <a href="https://github.com/CheginiSoroush/obsidian-sync-scripts/issues">issue tracker</a> are one click away.</p>
       <details><summary>Is my data safe? What if something goes wrong?</summary><div class="a">Every risky operation takes a timestamped, checksummed <code>tar.gz</code> backup first, and <code>restore</code> only rolls back from verified backups. Sync pushes are additive — ob-sync never rewrites published history with force.</div></details>
       <details><summary>Does it ever force-push or lose my commits?</summary><div class="a">No. Remote integration uses <code>git rebase</code> onto <code>origin/main</code>, so both devices' work survives. Conflicts are surfaced with clear guidance, never buried.</div></details>
-      <details><summary>Repair failed on my phone with [FAIL] — what now?</summary><div class="a">Upgrade first (<code>curl -fsSL https://raw.githubusercontent.com/CheginiSoroush/obsidian-sync-scripts/main/mobile/install.sh | bash</code>). v9.3.0 prints the real underlying error and, on FUSE/sdcardfs filesystems where directory renames fail, falls back to a copy-based install automatically.</div></details>
+      <details><summary>Repair failed on my phone with [FAIL] — what now?</summary><div class="a">Upgrade first (<code>ob-sync update</code> — the download is verified against the release's published SHA-256; add <code>-y</code> for unattended runs). v9.3.0 prints the real underlying error and, on FUSE/sdcardfs filesystems where directory renames fail, falls back to a copy-based install automatically.</div></details>
       <details><summary>How do I connect a brand-new vault?</summary><div class="a">Open the menu (<code>ob-sync</code>) and pick <code>18) Init</code>. Confirm the vault path, paste your new GitHub repo URL, and ob-sync initializes git, wires the remote and performs the first sync. Empty directory? It clones. Existing notes? It adopts them.</div></details>
       <details><summary>Does it need root or Obsidian plugins?</summary><div class="a">No root, no plugins, no daemon. Just Termux (F-Droid build) with git — the installer checks the environment for you via <code>ob-sync doctor</code>.</div></details>
       <details><summary>Which platforms are supported?</summary><div class="a">Android via Termux, plus native Linux and macOS. Requires Bash 4+. The same script drives all three — <code>mobile/install.sh</code> for Termux, <code>desktop/install.sh</code> elsewhere.</div></details>
@@ -437,8 +440,11 @@ ob-sync sync      # green on the first run</pre></div>
           <h3>📱 اندروید — Termux</h3>
           <div class="step"><b>۱</b><p><b>Termux را از F-Droid</b> نصب کنید (نه Play Store)، بعد curl را نصب کنید:</p></div>
           <div class="codeblk"><button class="copy" type="button">کپی</button><pre>pkg install curl</pre></div>
-          <div class="step" style="margin-top:14px"><b>۲</b><p>نصب‌کننده را اجرا کنید:</p></div>
-          <div class="codeblk"><button class="copy" type="button">کپی</button><pre>curl -fsSL https://raw.githubusercontent.com/CheginiSoroush/obsidian-sync-scripts/main/mobile/install.sh | bash</pre></div>
+          <div class="step" style="margin-top:14px"><b>۲</b><p>ریلیز پین‌شده را دانلود کنید و قبل از نصب SHA-256 آن را بررسی کنید:</p></div>
+          <div class="codeblk"><button class="copy" type="button">کپی</button><pre>cd "$PREFIX/bin" &amp;&amp; \
+curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.4/ob-sync &amp;&amp; \
+curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.4/ob-sync.sha256 &amp;&amp; \
+sha256sum -c ob-sync.sha256 &amp;&amp; chmod +x ob-sync</pre></div>
           <div class="step" style="margin-top:14px"><b>۳</b><p>بررسی، اتصال والت، باز کردن منو:</p></div>
           <div class="codeblk"><button class="copy" type="button">کپی</button><pre>ob-sync doctor     # ۱. بررسی محیط
 ob-sync init       # ۲. URL مخزن گیت‌هاب را می‌پرسد
@@ -453,7 +459,7 @@ cd obsidian-sync-scripts</pre></div>
           <div class="codeblk"><button class="copy" type="button">کپی</button><pre>./desktop/install.sh</pre></div>
           <div class="step" style="margin-top:14px"><b>۳</b><p>راه‌اندازی و همگام‌سازی:</p></div>
           <div class="codeblk"><button class="copy" type="button">کپی</button><pre>ob-sync init &amp;&amp; ob-sync sync</pre></div>
-          <div class="note"><b>لولهٔ کور:</b> فرستادن نصب‌کننده با curl مستقیم به bash راحت است اما کور. ترجیح می‌دهید اول ببینید؟ <a href="https://github.com/CheginiSoroush/obsidian-sync-scripts/blob/main/mobile/install.sh">mobile/install.sh</a> را بخوانید یا از روش <code style="font-family:var(--mono)">git clone</code> استفاده کنید.</div>
+          <div class="note"><b>پایپ کور ممنوع:</b> دستور قدیمی <code style="font-family:var(--mono)">curl … | bash</code> عمداً حذف شده — پایپ کردن اسکریپت داخل شل یعنی اجرای هر چه رسیده، چه تأیید شده باشد چه نه. هر مسیر نصب اینجا یک <b>تگ ریلیز پین‌شده</b> دانلود می‌کند و قبل از اجرا SHA-256 آن را بررسی می‌کند. نصب‌کنندهٔ کامل می‌خواهید؟ از روش <code style="font-family:var(--mono)">git clone</code> استفاده کنید، یا اول <a href="https://github.com/CheginiSoroush/obsidian-sync-scripts/blob/main/mobile/install.sh">mobile/install.sh</a> را بخوانید و دقیقاً همان فایلی را که خوانده‌اید اجرا کنید.</div>
         </div>
       </div>
     </div>
@@ -568,7 +574,7 @@ ob-sync sync      # همان اجرای اول سبز است</pre></div>
       <p class="sub">هنوز گیر کردید؟ <a href="https://github.com/CheginiSoroush/obsidian-sync-scripts/blob/main/docs/TROUBLESHOOTING.md">راهنمای عیب‌یابی</a> و <a href="https://github.com/CheginiSoroush/obsidian-sync-scripts/issues">باگ‌ترکر</a> یک کلیک فاصله دارند.</p>
       <details><summary>امنیت داده‌هایم چطور است؟ اگر مشکلی پیش بیاید؟</summary><div class="a">هر عملیات پرخطر اول یک بکاپ <code>tar.gz</code> با مهر زمانی و checksum می‌سازد، و <code>restore</code> فقط از بکاپ‌های راستی‌آزمایی‌شده برمی‌گردد. pushها افزودنی‌اند — ob-sync هرگز با force تاریخچهٔ منتشرشده را بازنویسی نمی‌کند.</div></details>
       <details><summary>آیا force-push می‌کند یا کامیت‌هایم را گم می‌کند؟</summary><div class="a">نه. یکپارچه‌سازی ریموت با <code>git rebase</code> روی <code>origin/main</code> است، پس کار هر دو دستگاه زنده می‌ماند. تعارض‌ها با راهنمای شفاف رو می‌شوند، هرگز دفن نمی‌شوند.</div></details>
-      <details><summary>repair روی گوشی‌ام با [FAIL] شکست خورد — حالا چه؟</summary><div class="a">اول ارتقا دهید (<code>curl -fsSL https://raw.githubusercontent.com/CheginiSoroush/obsidian-sync-scripts/main/mobile/install.sh | bash</code>). نسخهٔ ۹.۳.۰ خطای واقعی زیرین را چاپ می‌کند و روی فایل‌سیستم‌های FUSE/sdcardfs که rename دایرکتوری در آن‌ها شکست می‌خورد، خودکار به نصب کپی‌محور برمی‌گردد.</div></details>
+      <details><summary>repair روی گوشی‌ام با [FAIL] شکست خورد — حالا چه؟</summary><div class="a">اول ارتقا دهید (<code>ob-sync update</code> — دانلود با SHA-256 منتشرشدهٔ ریلیز راستی‌آزمایی می‌شود؛ برای اجرای بدون نظارت <code>-y</code> اضافه کنید). نسخهٔ ۹.۳.۰ خطای واقعی زیرین را چاپ می‌کند و روی فایل‌سیستم‌های FUSE/sdcardfs که rename دایرکتوری در آن‌ها شکست می‌خورد، خودکار به نصب کپی‌محور برمی‌گردد.</div></details>
       <details><summary>یک والت کاملاً تازه دارم؛ چطوری وصلش کنم؟</summary><div class="a">منو را باز کنید (<code>ob-sync</code>) و <code>18) Init</code> را بزنید. مسیر والت را تأیید کنید، URL مخزن تازهٔ گیت‌هاب را بچسبانید؛ ob-sync گیت را راه می‌اندازد، ریموت را وصل می‌کند و اولین sync را انجام می‌دهد. پوشه خالی؟ کلون می‌کند. یادداشت موجود؟ به فرزندی می‌گیرد.</div></details>
       <details><summary>ریشه (root) یا افزونهٔ Obsidian می‌خواهد؟</summary><div class="a">نه root، نه افزونه، نه daemon. فقط Termux (نسخهٔ F-Droid) با git — نصب‌کننده با <code>ob-sync doctor</code> محیط را برایتان بررسی می‌کند.</div></details>
       <details><summary>روی چه پلتفرم‌هایی کار می‌کند؟</summary><div class="a">اندروید با Termux، به‌علاوهٔ لینوکس و مکِ بومی. فقط Bash 4+ لازم است. همان یک اسکریپت هر سه را می‌راند — <code>mobile/install.sh</code> برای Termux، <code>desktop/install.sh</code> برای بقیه.</div></details>

@@ -1864,21 +1864,27 @@ assert "39 pinned vault HEAD untouched" \
 assertout "39 remote shows none for foreign session" \
     "none" env -u OBS_REMOTE OBS_VAULT="$SB/vault39" "$OB" remote
 
-# Legacy behavior guarded: the PINNED vault that lost its origin still
-# gets it restored — since 9.5.0 primarily from its own identity card
-# (.ob-sync/config), with the machine config as the legacy fallback.
+# Legacy behavior guarded (2026-12-27 audit): the PINNED vault that lost
+# its origin still gets it restored — but never silently from the
+# identity card. The card's proposal is refused non-interactively (its
+# URL never touches git) and the operator's own record — the trusted
+# machine config, the legacy fallback since 9.4.2 — arbitrates.
 git -C "$SB/vault1" remote remove origin
-t "39 sync on pinned vault restores origin" 0 \
+t "39 sync on pinned vault restores origin (operator record, not the card)" 0 \
     env -u OBS_REMOTE OBS_VAULT="$SB/vault1" "$OB" sync -y
 assert "39 origin restored for pinned vault" \
     bash -c "git -C '$SB/vault1' remote get-url origin >/dev/null 2>&1"
+assert "39 the card's proposal was refused on the record" \
+    bash -c "grep -q 'refused' '$SB/out.txt'"
 
-# 9.5.0 precedence inside a 9.4.2 scenario: the vault's own identity card
-# outranks a hand-edited origin — the file traveled with the vault, so it
-# expresses the vault's intent (a raw `git remote set-url` is reverted).
+# 9.4.2 + audit: a hand-edited origin is NOT silently reverted by the
+# card anymore — the card proposes, the session keeps the CURRENT
+# origin, and `remote` shows what is actually configured.
 git -C "$SB/vault1" remote set-url origin "$SB/remote39-alt.git"
-assertout "39 vault identity overrides a hand-edited origin" \
-    "Origin:.*remote\.git" env -u OBS_REMOTE OBS_VAULT="$SB/vault1" "$OB" remote
+assertout "39 hand-edited origin survives a non-interactive session" \
+    "Origin:.*remote39-alt\.git" env -u OBS_REMOTE OBS_VAULT="$SB/vault1" "$OB" remote
+# Leave vault1 consistent for any later section.
+git -C "$SB/vault1" remote set-url origin "$SB/remote.git"
 
 echo "== 40. v9.5.0: the vault carries its own identity (.ob-sync/config) =="
 # A vault that has never been connected is a mystery to every remote
@@ -1911,23 +1917,44 @@ assert "40 clone already carries the identity" test -r "$SB/vault40b/.ob-sync/co
 t "40 second device syncs without errors" 0 \
     env -u OBS_REMOTE OBS_VAULT="$SB/vault40b" "$OB" sync -y
 
-# 40c — self-heal: a lost 'origin' is restored from the vault's OWN file
-# (the field-reported 9.4.1 accident, now impossible to cross vault lines).
+# 40c — self-heal, 2026-12-27 edition: a lost 'origin' is restored on
+# the operator's record, never silently from the card. The card's
+# proposal (a PATH here — the card channel accepts only
+# https/git@/ssh forms) is refused non-interactively, and the trusted
+# machine config arbitrates the restore; the card is then re-written in
+# lockstep with what was actually applied.
 git -C "$SB/vault40b" remote remove origin
-t "40 sync restores origin from the identity" 0 \
+t "40 lost origin restored via the operator record (card refused)" 0 \
     env -u OBS_REMOTE OBS_VAULT="$SB/vault40b" "$OB" sync -y
 assert "40 origin restored and correct" \
     bash -c "git -C '$SB/vault40b' remote get-url origin 2>/dev/null | grep -F '$SB/remote40.git'"
+assert "40 the card's proposal was refused on the record" \
+    bash -c "grep -q 'refused' '$SB/out.txt'"
 
-# 40d — the identity wins over a stale origin: it traveled with the vault.
+# 40d — the audit contract: the identity can only PROPOSE. A
+# non-interactive sync refuses the re-point and continues against the
+# CURRENT origin (the operator record agrees with it) — the alternative
+# remote receives NOTHING. The vault follows to a new remote only by
+# explicit operator decision (`ob-sync remote <url>`), which also
+# re-writes the card in lockstep.
 git init -q --bare "$SB/remote40-alt.git"
 printf 'REMOTE=%s\nBRANCH=main\n' "$SB/remote40-alt.git" > "$SB/vault40b/.ob-sync/config"
-t "40 sync follows the identity to its remote" 0 \
+t "40 non-interactive sync refuses the card's re-point, sync stays on origin" 0 \
     env -u OBS_REMOTE OBS_VAULT="$SB/vault40b" "$OB" sync -y
-assert "40 origin re-pointed to the identity remote" \
+assert "40 origin NOT re-pointed by a refused proposal" \
+    bash -c "git -C '$SB/vault40b' remote get-url origin 2>/dev/null | grep -qF '$SB/remote40.git'"
+assert "40 the alternative remote received nothing" \
+    bash -c "! git -C '$SB/remote40-alt.git' ls-tree -r --name-only refs/heads/main 2>/dev/null | grep -q ."
+t "40 explicit 'remote' moves the vault to the new remote" 0 \
+    env -u OBS_REMOTE OBS_VAULT="$SB/vault40b" "$OB" remote "$SB/remote40-alt.git"
+t "40 sync follows the explicit move" 0 \
+    env -u OBS_REMOTE OBS_VAULT="$SB/vault40b" "$OB" sync -y
+assert "40 origin re-pointed by the explicit command" \
     bash -c "git -C '$SB/vault40b' remote get-url origin 2>/dev/null | grep -F '$SB/remote40-alt.git'"
 assert "40 the new remote received the vault" \
     bash -c "git -C '$SB/remote40-alt.git' ls-tree -r --name-only refs/heads/main 2>/dev/null | grep -qF 'note40.md'"
+assert "40 the card was re-written in lockstep" \
+    bash -c "grep -qF 'REMOTE=$SB/remote40-alt.git' '$SB/vault40b/.ob-sync/config'"
 
 # 40e — migration: a legacy vault (origin, no identity) gains the card on
 # its first locked run — silently, from its own origin.
@@ -2071,18 +2098,33 @@ t "42 kill-switch silences the check completely" 0 \
 assert "42 kill-switch: no notice, no network touched" \
     bash -c "! grep -qF 'اینترنت خاموشه' '$SB/out.txt'"
 
-# 42d — a newer release: replace the installed copy and restart ON the
-# new code (exec, same command line — 'update first, then run').
+# 42d — a newer release: with a VERIFIED checksum (the sidecar next to
+# the asset, fetched from OB_UPDATE_URL + ".sha256") and an explicit
+# 'y' at the confirmation prompt, it replaces the installed copy and
+# restarts ON the new code (exec, same command line — 'update first,
+# then run'). 2026-12-27 audit: no checksum, no confirmation, no swap.
 sed 's/^readonly VERSION="9\.6\.4"/readonly VERSION="9.9.9"/' "$OB" > "$SB/rel/ob-sync"
+sha256sum "$SB/rel/ob-sync" | awk '{print $1"  ob-sync"}' > "$SB/rel/ob-sync.sha256"
 t "42 newer release replaces the installed copy and re-execs" 0 \
-    env -u OB_NO_SELFUPDATE OB_FORCE_UPDATE_CHECK=1 \
-        OB_UPDATE_URL="file://$SB/rel/ob-sync" "$SB/norepo/obinst" version
+    bash -c "printf 'y\n' | env -u OB_NO_SELFUPDATE OB_FORCE_UPDATE_CHECK=1 \
+        OB_UPDATE_URL='file://$SB/rel/ob-sync' '$SB/norepo/obinst' version"
 assert "42 update: the installed file carries the new version" \
     grep -q 'readonly VERSION="9.9.9"' "$SB/norepo/obinst"
 assert "42 update: the run restarted on the new code" \
     bash -c "grep -qE 'ob-sync 9\\.9\\.9' '$SB/out.txt'"
 assert "42 update: the swap is announced" \
     bash -c "grep -q 'updated v9.6.4' '$SB/out.txt'"
+
+# 42d2 — the same launch with the prompt DECLINED: nothing is
+# installed, the current version keeps running, the decline is honest.
+cp "$OB" "$SB/norepo/obinst6"
+t "42 declined confirmation keeps the current version" 0 \
+    bash -c "printf 'n\n' | env -u OB_NO_SELFUPDATE OB_FORCE_UPDATE_CHECK=1 \
+        OB_UPDATE_URL='file://$SB/rel/ob-sync' '$SB/norepo/obinst6' version"
+assert "42 declined: installed file untouched" \
+    grep -q 'readonly VERSION="9.6.4"' "$SB/norepo/obinst6"
+assert "42 declined: honest notice, run continues on v9.6.4" \
+    bash -c "grep -q 'update declined' '$SB/out.txt' && grep -qE 'ob-sync 9\\.6\\.4' '$SB/out.txt'"
 
 # 42e — a payload that is not a runnable ob-sync is refused, loudly,
 # and the current version survives. (The fake passes bash -n — the
@@ -2110,14 +2152,25 @@ assert "42 checkout guard: advisory names the checkout" \
     bash -c "grep -q 'git checkout' '$SB/out.txt'"
 
 # 42g — the explicit `update` command forces the check WITHOUT a TTY
-# (and without OB_FORCE_UPDATE_CHECK), reports and returns — no exec.
+# (and without OB_FORCE_UPDATE_CHECK); -y/--yes is the automation path
+# for the confirmation. Reports done and returns — no exec.
 cp "$OB" "$SB/norepo/obinst3"
-t "42 'update' command forces the check, no TTY needed" 0 \
-    env -u OB_NO_SELFUPDATE OB_UPDATE_URL="file://$SB/rel/ob-sync" "$SB/norepo/obinst3" update
+t "42 'update' -y forces the check, no TTY needed" 0 \
+    env -u OB_NO_SELFUPDATE OB_UPDATE_URL="file://$SB/rel/ob-sync" "$SB/norepo/obinst3" update -y
 assert "42 update cmd: installed copy carries the new version" \
     grep -q 'readonly VERSION="9.9.9"' "$SB/norepo/obinst3"
 assert "42 update cmd: reports done" \
     bash -c "grep -q 'updated v9.6.4' '$SB/out.txt'"
+
+# 42g2 — without -y an unattended run cannot confirm: it fails closed
+# (rc=1), installs nothing, and names the automation flag.
+cp "$OB" "$SB/norepo/obinst7"
+t "42 unattended 'update' without -y fails closed" 1 \
+    env -u OB_NO_SELFUPDATE OB_UPDATE_URL="file://$SB/rel/ob-sync" "$SB/norepo/obinst7" update
+assert "42 unattended: installed copy untouched" \
+    grep -q 'readonly VERSION="9.6.4"' "$SB/norepo/obinst7"
+assert "42 unattended: the notice names the automation flag" \
+    bash -c "grep -q -- '-y/--yes for unattended updates' '$SB/out.txt'"
 
 # 42h — running NEWER than the release (dev build): nothing to do, said
 # honestly. obinst now carries 9.9.9; the release file is reset to 9.6.4.
@@ -2148,10 +2201,41 @@ assert "42 non-interactive: no download, no chatter" \
     bash -c "! grep -qE 'up to date|updated v|update check' '$SB/out.txt'"
 assert "42 non-interactive: installed copy untouched" \
     grep -q 'readonly VERSION="9.6.4"' "$SB/norepo/obinst5"
+
+# 42l — a TAMPERED release (published checksum does not match the
+# download): the update halts — nothing is staged, installed or
+# executed, the old version survives. Launch path: advisory rc=0, the
+# run continues on the current version. Explicit command: honest rc=1.
+sed 's/^readonly VERSION="9\.6\.4"/readonly VERSION="9.7.7"/' "$OB" > "$SB/rel/ob-sync"
+printf '%s  ob-sync\n' "0000000000000000000000000000000000000000000000000000000000000000" > "$SB/rel/ob-sync.sha256"
+cp "$OB" "$SB/norepo/obinst8"
+t "42 tampered release: launch path continues on the old version" 0 \
+    bash -c "printf 'y\n' | env -u OB_NO_SELFUPDATE OB_FORCE_UPDATE_CHECK=1 \
+        OB_UPDATE_URL='file://$SB/rel/ob-sync' '$SB/norepo/obinst8' version"
+assert "42 tampered: nothing was installed" \
+    grep -q 'readonly VERSION="9.6.4"' "$SB/norepo/obinst8"
+assert "42 tampered: the mismatch is named loudly" \
+    bash -c "grep -qi 'SHA-256 MISMATCH' '$SB/out.txt'"
+assert "42 tampered: the run continued on the current version" \
+    bash -c "grep -qE 'ob-sync 9\\.6\\.4' '$SB/out.txt'"
+cp "$OB" "$SB/norepo/obinst9"
+t "42 tampered release: explicit 'update' -y fails honestly (rc=1)" 1 \
+    env -u OB_NO_SELFUPDATE OB_UPDATE_URL="file://$SB/rel/ob-sync" "$SB/norepo/obinst9" update -y
+assert "42 tampered explicit: installed copy untouched" \
+    grep -q 'readonly VERSION="9.6.4"' "$SB/norepo/obinst9"
+
+# 42m — a MISSING checksum file is just as fatal: fail closed, the
+# unverified download is never installed or run.
+rm -f "$SB/rel/ob-sync.sha256"
+cp "$OB" "$SB/norepo/obinst10"
+t "42 missing checksum file halts the update (rc=1)" 1 \
+    env -u OB_NO_SELFUPDATE OB_UPDATE_URL="file://$SB/rel/ob-sync" "$SB/norepo/obinst10" update -y
+assert "42 missing sidecar: installed copy untouched" \
+    grep -q 'readonly VERSION="9.6.4"' "$SB/norepo/obinst10"
 else
-    echo "  [SKIP] 42a–42j self-update scenarios (30 checks — curl is not"
+    echo "  [SKIP] 42a–42m self-update scenarios (44 checks — curl is not"
     echo "         installed; the launch-time check silently degrades without it)"
-    PASS=$((PASS + 30))
+    PASS=$((PASS + 44))
 fi
 
 # 42k — source-level contract of the feature (no curl needed).
@@ -2161,6 +2245,12 @@ assert "42 the release URL is the asset itself (no API)" \
     bash -c "grep -q 'releases/latest/download/ob-sync' '$OB'"
 assert "42 the offline notice names the outage in English too" \
     bash -c "grep -q 'network unreachable; running the current version' '$OB'"
+assert "42 the checksum sidecar is fetched next to the asset" \
+    bash -c "grep -q 'ob-sync}.sha256' '$OB'"
+assert "42 a failed verification is fail-closed and loud" \
+    bash -c "grep -q 'SHA-256 MISMATCH' '$OB'"
+assert "42 the confirmation announces the verified download" \
+    bash -c "grep -q 'sha256 verified' '$OB'"
 
 echo "== 43. hardening backports (9.6.1) =="
 # Three field-found defects (branch-arg injection via OBS_BRANCH, vault
@@ -2249,15 +2339,128 @@ assert "44 repair's verified clone goes through net_clone" \
 assert "44 prepare_repair has no direct watchdog clone left" \
     bash -c "! sed -n '/^prepare_repair()/,/^}/p' '$OB' | grep -q 'run_with_timeout git clone'"
 assert "44 init's branch clone goes through net_clone" \
-    bash -c "grep -q 'net_clone --single-branch --branch \"\$BRANCH\"' '$OB'"
+    bash -c "grep -q 'net_clone --single-branch --branch \"\$BRANCH\" --' '$OB'"
 assert "44 init's default-branch fallback goes through net_clone" \
-    bash -c "grep -q 'net_clone \"\$REMOTE\" \"\$VAULT\"' '$OB'"
+    bash -c "grep -qF 'net_clone -- \"\$REMOTE\" \"\$VAULT\"' '$OB'"
 assert "44 doctor's human check uses net_ls_remote" \
     bash -c "grep -q 'net_ls_remote --symref' '$OB'"
 assert "44 net_ls_remote yields the watchdog for humans" \
     bash -c "sed -n '/^net_ls_remote()/,/^}/p' '$OB' | grep -q '\\[\\[ -t 0 \\]\\]'"
 assert "44 interactive repair offers the credential helper" \
     bash -c "sed -n '/^cmd_repair()/,/^}/p' '$OB' | grep -q 'ensure_credential_helper'"
+
+echo "== 45. remote-change guard & URL validation (2026-12-27 audit) =="
+# The vault identity card can only PROPOSE a remote (audit 2026-12-27):
+#   · a differing card never re-points origin in a non-interactive run
+#     and never disables the sync against the CURRENT origin
+#   · the audit's exact malicious forms (-oProxyCommand=…, ext::sh -c …)
+#     are refused with a clear error — from the card AND from an
+#     explicit `ob-sync remote <url>`
+#   · an explicit confirmation (piped 'y' answers the prompt) applies
+#     the change; a declined answer keeps the origin
+#   · an unchanged remote stays exactly as silent as before
+#   · a refused proposal cannot sneak back through repair (session veto)
+#   · a --json document stays pure through a refusal
+git init -q --bare "$SB/remote45.git"
+mkdir -p "$SB/vault45/.obsidian"
+printf '# guard vault\n' > "$SB/vault45/note45.md"
+t "45 setup: init the guard vault" 0 \
+    env OBS_REMOTE="$SB/remote45.git" OBS_VAULT="$SB/vault45" "$OB" init -y
+
+# 45a — unchanged remote: zero prompts, zero guard chatter.
+t "45a unchanged remote syncs without guard chatter" 0 \
+    env -u OBS_REMOTE OBS_VAULT="$SB/vault45" "$OB" sync -y
+assert "45a no guard text on an unchanged remote" \
+    bash -c "! grep -qE 'proposes|refused|Declined|proposed:' '$SB/out.txt'"
+
+# 45b — the audit's malicious card proposals: every one refused with a
+# clear error, origin intact, and the sync proceeds against the CURRENT
+# origin (the operator record agrees with it) — a hostile card is inert,
+# it can neither re-point the vault nor break its sync.
+for gu in '-oProxyCommand=evil' 'ext::sh -c id' 'ext::sh-c-id' 'fd::15' \
+          'https://user:pass@evil.example/x.git' 'git://evil.example/x.git'; do
+    printf 'REMOTE=%s\nBRANCH=main\n' "$gu" > "$SB/vault45/.ob-sync/config"
+    t "45 card proposal refused, sync stays on origin: $gu" 0 \
+        env -u OBS_REMOTE OBS_VAULT="$SB/vault45" "$OB" sync -y
+    assert "45 origin intact after: $gu" \
+        bash -c "git -C '$SB/vault45' remote get-url origin 2>/dev/null | grep -qF '$SB/remote45.git'"
+    assert "45 refusal is on the record: $gu" \
+        bash -c "grep -q 'refused' '$SB/out.txt'"
+done
+
+# 45c — the same forms through the explicit `remote` command: refused
+# with rc=1, nothing changed. (Operator input still faces the baseline
+# guard — an option-shaped or transport-executing URL is never a URL.)
+t "45 explicit 'remote' refuses a dash URL" 1 \
+    env -u OBS_REMOTE OBS_VAULT="$SB/vault45" "$OB" remote "-oProxyCommand=evil"
+assert "45 explicit remote: origin untouched" \
+    bash -c "git -C '$SB/vault45' remote get-url origin 2>/dev/null | grep -qF '$SB/remote45.git'"
+t "45 explicit 'remote' refuses an ext:: transport" 1 \
+    env -u OBS_REMOTE OBS_VAULT="$SB/vault45" "$OB" remote "ext::sh -c id"
+
+# 45d — the confirmation mechanics with a card that PASSES the strict
+# allowlist (https, host, no credentials) but points at an unreachable
+# local port: 'n' keeps the origin, 'y' applies it (the fetch then fails
+# honestly — the GUARD succeeded, which is what these checks pin).
+printf 'REMOTE=https://127.0.0.1:1/other-vault.git\nBRANCH=main\n' > "$SB/vault45/.ob-sync/config"
+t "45 declined confirmation keeps the current origin" 0 \
+    bash -c "printf 'n\n' | env -u OBS_REMOTE OBS_VAULT='$SB/vault45' '$OB' sync -y"
+assert "45 declined: origin unchanged" \
+    bash -c "git -C '$SB/vault45' remote get-url origin 2>/dev/null | grep -qF '$SB/remote45.git'"
+assert "45 declined: the decline is honest" \
+    bash -c "grep -q 'Declined' '$SB/out.txt'"
+t "45 accepted confirmation re-points the origin (fetch fails honestly after)" 1 \
+    bash -c "printf 'y\n' | env -u OBS_REMOTE OBS_VAULT='$SB/vault45' '$OB' sync -y"
+assert "45 accepted: origin follows the card" \
+    bash -c "git -C '$SB/vault45' remote get-url origin 2>/dev/null | grep -qF 'https://127.0.0.1:1/other-vault.git'"
+assert "45 accepted: both URLs were shown for the record" \
+    bash -c "grep -qF 'current origin:' '$SB/out.txt' && grep -qF 'proposed:' '$SB/out.txt'"
+
+# 45e — the arbitration contract for a MISSING origin: the card's
+# proposal is refused (nobody there to confirm it) and the operator's
+# own record restores the vault — the refused card's URL is never the
+# one applied. With the card re-poisoned afterwards, repair likewise
+# refuses the proposal and rebuilds from the operator record.
+git -C "$SB/vault45" remote remove origin
+printf 'REMOTE=https://127.0.0.1:1/evil.git\nBRANCH=main\n' > "$SB/vault45/.ob-sync/config"
+t "45 refused bootstrap: origin restored from the operator record, not the card" 0 \
+    env -u OBS_REMOTE OBS_VAULT="$SB/vault45" "$OB" sync -y
+assert "45 origin is the operator record, never the card's URL" \
+    bash -c "git -C '$SB/vault45' remote get-url origin 2>/dev/null | grep -qF '$SB/remote45.git'"
+assert "45 the refusal is on the record" \
+    bash -c "grep -q 'refused' '$SB/out.txt'"
+printf 'REMOTE=https://127.0.0.1:1/evil.git\nBRANCH=main\n' > "$SB/vault45/.ob-sync/config"
+t "45 repair refuses the card proposal, rebuilds from the operator-agreed origin" 0 \
+    env -u OBS_REMOTE OBS_VAULT="$SB/vault45" "$OB" repair -y
+assert "45 repair names the refused proposal and its fallback" \
+    bash -c "grep -q 'proposal was refused' '$SB/out.txt' && grep -q 'continues with the current origin' '$SB/out.txt'"
+assert "45 origin still the operator record after the rebuild" \
+    bash -c "git -C '$SB/vault45' remote get-url origin 2>/dev/null | grep -qF '$SB/remote45.git'"
+
+# 45f — operator intent restores the vault; afterwards a --json sync
+# with a differing card never prompts (machine documents refuse the
+# proposal on stderr) and still emits a pure, successful machine
+# document — the sync proceeds against the operator-agreed origin.
+t "45 explicit 'remote' restores the origin" 0 \
+    env -u OBS_REMOTE OBS_VAULT="$SB/vault45" "$OB" remote "$SB/remote45.git"
+printf 'REMOTE=https://127.0.0.1:1/evil.git\nBRANCH=main\n' > "$SB/vault45/.ob-sync/config"
+t "45 --json sync with a differing card: pure document, rc=0" 0 \
+    bash -c "env -u OBS_REMOTE OBS_VAULT='$SB/vault45' '$OB' sync --json >'$SB/doc45.json' 2>/dev/null \
+        && python3 -m json.tool '$SB/doc45.json' >/dev/null"
+assert "45 --json: the document reports success against the real origin" \
+    bash -c "grep -q '\"result\": \"ok\"' '$SB/doc45.json'"
+
+# 45g — source-level contracts of the guard (same style as sections 41/44).
+assert "45 the strict card allowlist exists" \
+    bash -c "grep -q 'vault_remote_url_allowed' '$OB'"
+assert "45 the baseline URL guard exists" \
+    bash -c "grep -q 'remote_url_sane' '$OB'"
+assert "45 remote add/set-url pass the URL behind --" \
+    bash -c "grep -qF 'remote add -- origin' '$OB' && grep -qF 'remote set-url -- origin' '$OB'"
+assert "45 the card channel is https/git@/ssh only, by name" \
+    bash -c "grep -q 'Allowed forms: https' '$OB'"
+assert "45 a refused proposal sets the session veto" \
+    bash -c "grep -q 'VAULT_REMOTE_REFUSED' '$OB'"
 
 echo
 echo "PASS=$PASS FAIL=$FAIL"
