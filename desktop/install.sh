@@ -5,22 +5,46 @@
 #
 #   Installs bin/ob-sync into ~/.local/bin, checks bash/git availability
 #   and helps with PATH configuration. Prefers a local checkout of this
-#   repository; falls back to fetching the core from GitHub raw.
+#   repository; falls back to the PINNED GitHub release, verifying the
+#   downloaded core script against the release's published SHA-256
+#   (audit 2026-12-27: never install an unverified download, never pull
+#   the moving 'main' branch).
 # ─────────────────────────────────────────────────────────────────────────────
 
 set -euo pipefail
 
-REPO_RAW="https://raw.githubusercontent.com/CheginiSoroush/obsidian-sync-scripts/main"
+# Pinned release tag — both the core script and its .sha256 sidecar are
+# attached to this exact tag. Bump on each release.
+RELEASE_TAG="v9.6.4"
+RELEASE_BASE="https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/$RELEASE_TAG"
 
 ok()   { printf '\033[92m[ OK ]\033[0m %s\n' "$1"; }
 say()  { printf '\033[96m[INFO]\033[0m %s\n' "$1"; }
 warn() { printf '\033[93m[WARN]\033[0m %s\n' "$1"; }
 fail() { printf '\033[91m[FAIL]\033[0m %s\n' "$1" >&2; exit 1; }
 
+# Download a URL to a destination file with whichever fetcher exists.
+fetch() {  # fetch <url> <dest>
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL "$1" -o "$2"
+    else
+        wget -qO "$2" "$1"
+    fi
+}
+
+# SHA-256 of a file via GNU coreutils or BSD/macOS shasum.
+file_sha256() {  # file_sha256 <file>
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
+    else
+        shasum -a 256 "$1" | awk '{print $1}'
+    fi
+}
+
 DEST="$HOME/.local/bin"
 mkdir -p "$DEST"
 
-# Prefer a local checkout, fall back to a remote download.
+# Prefer a local checkout, fall back to a verified release download.
 # NOTE: under `curl … | bash` the script runs from stdin, where
 # BASH_SOURCE[0] is unset — referencing it under `set -u` aborts the
 # whole installer (the exact bug fixed in the mobile installer), so
@@ -33,17 +57,32 @@ if [[ -n "$SCRIPT_DIR" && -f "$SCRIPT_DIR/../bin/ob-sync" ]]; then
     say "Installing from local checkout"
     cp -- "$SCRIPT_DIR/../bin/ob-sync" "$DEST/ob-sync"
 else
-    if command -v curl >/dev/null 2>&1; then
-        say "Downloading ob-sync from GitHub"
-        curl -fsSL "$REPO_RAW/bin/ob-sync" -o "$DEST/ob-sync" \
-            || fail "Download failed — check your network connection"
-    elif command -v wget >/dev/null 2>&1; then
-        say "Downloading ob-sync from GitHub"
-        wget -qO "$DEST/ob-sync" "$REPO_RAW/bin/ob-sync" \
-            || fail "Download failed — check your network connection"
-    else
-        fail "Need curl or wget — install one and retry"
+    command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 \
+        || fail "Need curl or wget — install one and retry"
+    command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 \
+        || fail "Need sha256sum or shasum to verify the download (coreutils) — install one and retry"
+
+    say "Downloading ob-sync ($RELEASE_TAG) from GitHub"
+    tmp_core="$(mktemp)" || fail "Cannot create a temp file"
+    tmp_sum="$(mktemp)" || { rm -f "$tmp_core"; fail "Cannot create a temp file"; }
+    trap 'rm -f "$tmp_core" "$tmp_sum"' EXIT
+
+    fetch "$RELEASE_BASE/ob-sync" "$tmp_core" \
+        || fail "Download failed — check your network connection"
+    fetch "$RELEASE_BASE/ob-sync.sha256" "$tmp_sum" \
+        || fail "Checksum file download failed — check your network connection"
+
+    say "Verifying SHA-256 against the published checksum"
+    expected="$(head -n 1 "$tmp_sum" | awk '{print $1}')"
+    actual="$(file_sha256 "$tmp_core")"
+    if [[ -z "$expected" || "$expected" != "$actual" ]]; then
+        fail "SHA-256 mismatch — the download does not match the checksum published with $RELEASE_TAG; nothing was installed"
     fi
+
+    mv -f -- "$tmp_core" "$DEST/ob-sync"
+    trap - EXIT
+    rm -f "$tmp_sum"
+    ok "Checksum verified (SHA-256)"
 fi
 
 chmod 0755 "$DEST/ob-sync"
@@ -97,4 +136,3 @@ ok "Setup complete. Next steps:"
 printf '   1)  ob-sync doctor\n'
 printf '   2)  ob-sync init\n'
 printf '   3)  ob-sync sync\n'
-

@@ -35,6 +35,39 @@
 #                             helpers, never in forks of this script
 #       · Graceful failure  — errors report and return; nothing exits silently
 #
+#   SECURITY FIXES — 2026-12-27 audit (this branch, unreleased)
+#     · the vault identity file can only PROPOSE a remote, never impose
+#       one: an origin change (or a restore from a missing origin) now
+#       passes the strict card allowlist (https://, git@<host>:<path>,
+#       ssh:// only) and an explicit confirmation showing the exact old
+#       and new URL — default NO. An informed interactive decline keeps
+#       the current origin and syncs against it. Every other refusal
+#       (invalid URL, cron, --json, EOF stdin) hands the question to
+#       the operator's own record: the run continues against the
+#       current origin when the trusted machine config agrees with it
+#       (or is silent), restores the origin FROM THE RECORD when origin
+#       is gone, and fails closed only when the two CONFLICT (a
+#       hand-hijacked origin) — the 9.4.1 anti-cross-vault guarantee
+#       now holds on refusal too. -y does NOT wave a remote change
+#       through, and an unchanged remote stays exactly as silent as
+#       before. A prepared or shared vault can no longer re-point a
+#       victim's pushes at an attacker's repository.
+#     · remote URLs are guarded wherever they reach a git command line
+#       (remote add/set-url, init's adopt-link and clone, repair's
+#       re-clone, `ob-sync remote <url>`): dash-prefixed payloads
+#       (git option injection), whitespace/control characters and
+#       transport-executing forms like ext:: and fd:: are refused with
+#       the reason, and every remote add/set-url/clone passes the URL
+#       behind `--` so it can only ever be an operand.
+#     · the self-update is now VERIFIED and CONFIRMED: the release's
+#       published SHA-256 (ob-sync.sha256, next to the asset) must
+#       match the download before anything is staged, installed or
+#       executed — mismatch, missing or malformed checksum halts the
+#       update and the old version keeps running. Both versions are
+#       shown and an explicit answer installs; -y/--yes is the
+#       automation path; the explicit `update` command exits nonzero
+#       on a failed verification.
+#
 #   RELEASE NOTES — 9.6.4 (the marathon's three field fixes)
 #     · repair on a brand-new machine no longer dies with a cryptic
 #       "mktemp: failed to create directory": prepare_repair now creates
@@ -551,6 +584,17 @@ CONFIG_FILE="${OBS_CONFIG:-$HOME/.config/ob-sync/config}"
 # Empty by default — `ob-sync init` prompts and persists the user's own URL.
 REMOTE="${OBS_REMOTE:-}"
 BRANCH="${OBS_BRANCH:-main}"
+# Remote provenance & the remote-change guard (audit 2026-12-27):
+# REMOTE_FROM_VAULT_CARD marks that the current $REMOTE was read from
+# <vault>/.ob-sync/config — the one channel a shared or prepared vault
+# can preload. Such URLs face the strict allowlist in
+# vault_remote_url_allowed() and an explicit confirmation before they
+# may touch the vault's 'origin'. VAULT_REMOTE_REFUSED is the one-shot
+# session veto set when a vault-proposed URL was refused (invalid,
+# declined or non-interactive): ensure_origin()/prepare_repair() honor
+# it so a refusal can never be waited out or re-entered.
+REMOTE_FROM_VAULT_CARD=0
+VAULT_REMOTE_REFUSED=0
 
 # Backup settings.
 BACKUP_DIR="${OBS_BACKUP_DIR:-$HOME/obsidian-backups}"
@@ -883,6 +927,10 @@ bind_session_remote() {
             # The vault's own identity card — it belongs to THIS vault and
             # can never describe another one (unlike the machine config).
             REMOTE=$(vault_conf_get REMOTE) || REMOTE=""
+            # Card-sourced URLs are untrusted input (a shared vault can
+            # carry a prepared card): mark the channel so every consumer
+            # applies the strict allowlist + confirmation guard.
+            [[ -n "$REMOTE" ]] && REMOTE_FROM_VAULT_CARD=1
         fi
         if [[ -z "$REMOTE" ]] && config_remote_trusted; then
             REMOTE=$(config_get REMOTE) || :
@@ -922,9 +970,16 @@ bind_session_remote() {
 #                               the vault's 'origin'
 #   · first LOCKED run        — a legacy vault without the file gets it
 #                               written from its own origin (migration)
-#   · every LOCKED run        — origin is re-aligned with the file when
-#                               they disagree: the file traveled with the
-#                               vault, so it expresses the vault's intent
+#   · every LOCKED run        — the file may PROPOSE a different remote
+#                               (audit 2026-12-27): strict allowlist plus
+#                               an explicit confirmation showing both
+#                               URLs, default NO. An informed decline
+#                               keeps the origin; any other refusal
+#                               defers to the operator's record (the
+#                               trusted machine config) and fails closed
+#                               only on a genuine conflict. An origin
+#                               that already matches the file is used
+#                               silently, as always.
 #   · both missing            — nothing is invented; sync/quick/repair
 #                               refuse honestly (9.4.2 behavior) and
 #                               `init` asks for the URL, then writes it
@@ -996,6 +1051,18 @@ vault_conf_write() {
 # Re-align the session and the vault's 'origin' with the vault-local
 # identity file. Called by with_lock (under the lock) and by the menu
 # vault switch — never by read-only commands.
+#
+# Since the 2026-12-27 audit the card can only PROPOSE: an origin that
+# already matches is used silently (zero prompts, pre-guard behavior),
+# while an addition or a re-point must pass vault_remote_url_allowed()
+# and an explicit confirm_vault_remote() showing both URLs. An informed
+# interactive decline keeps the current origin and the sync proceeds
+# against it; every other refusal (invalid URL, non-interactive, --json)
+# sets VAULT_REMOTE_REFUSED — the session veto — and the operator's own
+# record then arbitrates inside ensure_origin()/prepare_repair(): same
+# answer as the current origin → proceed; origin missing → restore from
+# the record; genuine conflict (a hand-hijacked origin) or no record at
+# all → fail closed for the whole run.
 ##
 vault_conf_reconcile() {
     (( ALLOW_VAULT_CONF )) || return 0
@@ -1005,29 +1072,74 @@ vault_conf_reconcile() {
     # vault file must never silently rewire it.
     [[ -n "${OBS_REMOTE:-}" ]] && return 0
 
-    local v_remote origin
+    local v_remote origin crc=0
     v_remote=$(vault_conf_get REMOTE) || v_remote=""
     origin=$(g remote get-url origin 2>/dev/null) || origin=""
 
     if [[ -n "$v_remote" ]]; then
-        if [[ -z "$origin" ]]; then
+        if [[ "$origin" == "$v_remote" ]]; then
+            # Unchanged — the common case: silent, zero prompts, exactly
+            # the pre-guard behavior.
+            REMOTE="$v_remote"
+            REMOTE_FROM_VAULT_CARD=0
+        elif [[ -z "$origin" ]]; then
             # Bootstrap: the vault's own file restores its own remote.
-            if g remote add origin "$v_remote" >/dev/null 2>&1; then
-                success "Origin restored from the vault's own .ob-sync/config: $v_remote"
+            # A shared or prepared vault is exactly how a hostile card
+            # reaches a victim (audit 2026-12-27), so a card-proposed
+            # URL is applied only after the strict allowlist and an
+            # explicit confirmation. Non-interactive runs refuse and
+            # the session veto carries the refusal through the run.
+            crc=0; confirm_vault_remote "" "$v_remote" || crc=$?
+            if (( crc == 0 )); then
+                if g remote add -- origin "$v_remote" >/dev/null 2>&1; then
+                    success "Origin accepted from the vault's .ob-sync/config: $v_remote"
+                    REMOTE="$v_remote"
+                    REMOTE_FROM_VAULT_CARD=0
+                fi
+            else
+                VAULT_REMOTE_REFUSED=1
             fi
-        elif [[ "$origin" != "$v_remote" ]]; then
+        else
             # The file traveled with the vault (pulled after a
-            # `remote set-url` on another device) — it expresses the
-            # vault's intent and wins over a stale local origin.
-            if g remote set-url origin "$v_remote" >/dev/null 2>&1; then
-                info "Vault identity points to $v_remote — origin updated to match"
+            # `remote set-url` on another device) and expresses that
+            # device's intent — but it is also the attack surface of a
+            # prepared vault. It no longer wins silently (audit
+            # 2026-12-27): both URLs go on the record, the user
+            # confirms the exact new address, or origin stays put.
+            crc=0; confirm_vault_remote "$origin" "$v_remote" || crc=$?
+            if (( crc == 0 )); then
+                if g remote set-url -- origin "$v_remote" >/dev/null 2>&1; then
+                    info "Origin updated to the vault identity: $v_remote"
+                    REMOTE="$v_remote"
+                    REMOTE_FROM_VAULT_CARD=0
+                fi
+            elif (( crc == 3 )); then
+                # A human read both URLs and said no: an informed
+                # choice to keep the current origin — the sync proceeds
+                # against it, and the card keeps the proposal visible
+                # for a later, explicit decision.
+                REMOTE="$origin"
+                REMOTE_FROM_VAULT_CARD=0
+            else
+                # Invalid proposal, or nobody there to ask (cron,
+                # --json, EOF): the vault's remote state is unresolved.
+                # The veto hands the question to ensure_origin(), where
+                # the operator's own record arbitrates — and fails
+                # closed when even that disagrees.
+                VAULT_REMOTE_REFUSED=1
+                REMOTE="$origin"
+                REMOTE_FROM_VAULT_CARD=0
             fi
         fi
-        REMOTE="$v_remote"
     elif [[ -n "$origin" ]]; then
         REMOTE="$origin"
+        REMOTE_FROM_VAULT_CARD=0
     fi
-    vault_conf_write
+    # A proposal that was not accepted leaves everything as it was —
+    # including the card. Rewriting the card here would silently erase
+    # a proposal the user has not decided on yet; the disagreement
+    # stays visible and is answered (or re-pointed) explicitly.
+    (( crc )) || vault_conf_write
     return 0
 }
 
@@ -1475,7 +1587,11 @@ with_lock() {
     # re-align 'origin' with <vault>/.ob-sync/config before any data
     # operation (writes are serialized by the very lock we hold).
     ALLOW_VAULT_CONF=1
-    vault_conf_reconcile
+    # `remote <url>` is an explicit operator decision that re-points the
+    # vault itself; running the card reconciliation ahead of it would
+    # only stack a second question (or a refusal) in front of the
+    # command the user already chose.
+    [[ "${1:-}" == "cmd_remote" ]] || vault_conf_reconcile
 
     "$@"   # fn + its args, exactly as dispatch forwarded them
     local rc=$?
@@ -1996,6 +2112,146 @@ branch_guard() {
 }
 
 ##
+# Baseline validation for EVERY remote URL before it reaches a git
+# command line, no matter its source (environment, machine config,
+# interactive input, `ob-sync remote <url>`, the vault identity card).
+# It blocks the two ways a URL stops being a URL and starts being an
+# argument list or a command:
+#   · a leading '-' — git parses options interspersed, so
+#     `git remote add origin -oProxyCommand=…` or `git clone -o…`
+#     would treat the payload as OPTIONS (audit 2026-12-27);
+#   · embedded control characters — word splitting and terminal-escape
+#     injection (a plain space is legal: local remotes like
+#     "/path with spaces/vault.git" are a tested feature, and the value
+#     always travels as ONE quoted argument behind `--`);
+#   · `transport::` forms (ext::, fd::, test::, …) — these make git
+#     EXECUTE local commands. The anchored pattern only fires on a
+#     bare transport prefix, so https://, ssh://, scp-style and IPv6
+#     literals all pass untouched.
+# Local filesystem paths (tests, local remotes) are allowed here; the
+# vault-card channel applies the stricter vault_remote_url_allowed().
+# @return 0 sane, 1 refused (reason already printed)
+remote_url_sane() {
+    local url="${1:-}"
+    if [[ -z "$url" ]]; then
+        error "Remote URL is empty — refused"
+        return 1
+    fi
+    if [[ "$url" == -* ]]; then
+        error "Remote URL begins with '-' (git would parse it as an option) — refused"
+        return 1
+    fi
+    if [[ "$url" =~ [[:cntrl:]] ]]; then
+        error "Remote URL contains control characters — refused"
+        return 1
+    fi
+    if [[ "$url" =~ ^[a-z0-9][a-z0-9-]*:: ]]; then
+        error "Remote transport '$url' — refused (ext::/fd::-style transports execute local commands)"
+        return 1
+    fi
+    return 0
+}
+
+##
+# STRICT allowlist for URLs proposed by the VAULT'S OWN identity file
+# (<vault>/.ob-sync/config) — the one channel an attacker can preload
+# by sharing a "ready" vault. Only https://, git@<host>:<path> (scp
+# style) and ssh:// are accepted; everything else — file://, git://,
+# ext::, fd::, local paths, dash-prefixed payloads, URLs with embedded
+# credentials — is refused with the reason. The current origin can
+# never be re-pointed by a form the user cannot read at a glance.
+# @return 0 allowed, 1 refused (reason already printed)
+vault_remote_url_allowed() {
+    local url="$1" rest auth
+    remote_url_sane "$url" || return 1
+    # The card is attacker-writable input (a shared vault): no
+    # whitespace of ANY kind here — spaces enable URL spoofing tricks
+    # and message crafting that an operator-typed command never has.
+    if [[ "$url" =~ [[:space:]] ]]; then
+        error "Remote URL contains whitespace or control characters — refused"
+        return 1
+    fi
+    case "$url" in
+        https://*)
+            rest="${url#https://}"
+            auth="${rest%%/*}"
+            if [[ -z "$auth" ]]; then
+                error "https remote URL has no host: '$url' — refused"
+                return 1
+            fi
+            if [[ "$auth" == *"@"* ]]; then
+                error "https remote URL carries embedded credentials before the host: '$url' — refused"
+                return 1
+            fi
+            ;;
+        ssh://*)
+            rest="${url#ssh://}"
+            if [[ -z "$rest" || "$rest" == /* ]]; then
+                error "ssh remote URL has no host: '$url' — refused"
+                return 1
+            fi
+            ;;
+        git@*)
+            if [[ ! "$url" =~ ^git@[^/@:]+: ]]; then
+                error "scp-style remote must look like git@<host>:<path> — got '$url' — refused"
+                return 1
+            fi
+            ;;
+        *)
+            error "Remote URL '$url' from the vault identity file is not allowed — refused"
+            # Diagnostics go to STDERR: this validator also runs inside
+            # command substitutions (prepare_repair) whose stdout is a
+            # return value.
+            (( SILENT_UI )) || printf '  [WARN] %s\n' "Allowed forms: https://<host>/<path>, git@<host>:<path>, ssh://<host>/<path>" >&2
+            return 1
+            ;;
+    esac
+    return 0
+}
+
+##
+# The remote-change guard itself (audit 2026-12-27). Applies the strict
+# card allowlist, then asks for an explicit confirmation showing the
+# exact old and new URL — default NO. Non-interactive sessions (cron,
+# --json documents, tests, EOF stdin) never get a silent application:
+# the change is refused with an actionable message. -y/--yes does NOT
+# wave this through — a remote change is confirmed per-address, in
+# person, or not at all.
+# @param $1  the current origin URL ("" when none is configured)
+# @param $2  the vault-proposed URL
+# @return 0 confirmed
+#         1 refused by the allowlist, or by a machine-readable (--json) run
+#         2 unanswerable — no human at the prompt (cron, EOF stdin)
+#         3 explicitly declined by a human (informed choice: keep origin)
+confirm_vault_remote() {
+    local old_url="${1:-}" new_url="$2" reply read_rc=0
+    vault_remote_url_allowed "$new_url" || return 1
+    if (( SILENT_UI )); then
+        error "Vault identity proposes remote '$new_url' — refused (machine-readable run, no confirmation possible)"
+        warn "To accept it: run 'ob-sync sync' from a terminal and confirm, or: ob-sync remote <url>"
+        return 1
+    fi
+    # The whole prompt goes to STDERR: confirm_vault_remote also runs
+    # inside command substitutions (prepare_repair) whose stdout is a
+    # return value, and a question the user cannot see is not consent.
+    printf '\n' >&2
+    printf '  [WARN] %s\n' "The vault's identity file (.ob-sync/config) proposes a different remote:" >&2
+    printf '  current origin: %s\n' "${old_url:-(none)}" >&2
+    printf '  proposed:       %s\n' "$new_url" >&2
+    read -r -p "  Point this vault's origin there? [y/N]: " reply || read_rc=$?
+    if [[ "$reply" =~ ^[Yy]$ || "$reply" =~ ^[Yy][Ee][Ss]$ ]]; then
+        return 0
+    fi
+    if (( read_rc )); then
+        error "Vault identity proposes remote '$new_url' — refused (non-interactive session, no confirmation possible)"
+        printf '  [WARN] %s\n' "To accept it: run 'ob-sync sync' from a terminal and confirm, or: ob-sync remote <url>" >&2
+        return 2
+    fi
+    info "Declined — origin stays: ${old_url:-(unset)}" >&2
+    return 3
+}
+
+##
 # HTTPS remotes need somewhere to cache the GitHub Personal Access Token.
 # Termux ships git WITHOUT a configured credential helper, so every sync
 # re-prompts for username/password even though the same token was typed
@@ -2052,6 +2308,9 @@ remote_url() {
     fi
     if [[ -z "$REMOTE" ]]; then
         REMOTE=$(vault_conf_get REMOTE) || REMOTE=""
+        # Card-sourced = untrusted channel: consumers that EXECUTE this
+        # URL (prepare_repair's clone) apply the vault-card guard.
+        [[ -n "$REMOTE" ]] && REMOTE_FROM_VAULT_CARD=1
     fi
     if [[ -z "$REMOTE" ]] && config_remote_trusted; then
         REMOTE=$(config_get REMOTE) || :
@@ -2075,17 +2334,72 @@ remote_url() {
 # (field-reported 9.4.1). Untrusted sessions get an honest error instead.
 ##
 ensure_origin() {
-    if g remote get-url origin >/dev/null 2>&1; then
-        return 0
-    fi
-    if [[ -z "$REMOTE" ]]; then
+    local origin_url cfg crc=0
+    origin_url=$(g remote get-url origin 2>/dev/null) || origin_url=""
+
+    # Resolve REMOTE when the card channel is involved (audit 2026-12-27):
+    # a card-proposed URL needs the strict allowlist and an explicit
+    # confirmation. Anything else (environment, machine config) only
+    # passes the baseline guard further below.
+    if [[ "${VAULT_REMOTE_REFUSED:-0}" != "1" && -z "$REMOTE" ]]; then
         REMOTE=$(vault_conf_get REMOTE) || REMOTE=""
+        [[ -n "$REMOTE" ]] && REMOTE_FROM_VAULT_CARD=1
+    fi
+    if [[ "${VAULT_REMOTE_REFUSED:-0}" != "1" && -n "$REMOTE" ]] && (( REMOTE_FROM_VAULT_CARD )); then
+        confirm_vault_remote "" "$REMOTE" || crc=$?
+        if (( crc )); then
+            VAULT_REMOTE_REFUSED=1
+            REMOTE=""
+        fi
+    fi
+
+    # The session veto: the card proposed a remote and the proposal was
+    # refused (invalid, or nobody there to confirm it). The operator's
+    # own record — the trusted machine config — arbitrates (audit
+    # 2026-12-27):
+    #   · origin exists and the record agrees with it (or is silent):
+    #     no ambiguity for the push target — proceed against origin;
+    #     the hostile card is inert.
+    #   · origin is missing but the record knows the remote: restore
+    #     from the RECORD, never from the refused card.
+    #   · origin and record CONFLICT (a hand-hijacked origin), or no
+    #     operator record exists at all: fail closed — an unresolved
+    #     disagreement pushes nowhere (the 9.4.1 anti-cross-vault
+    #     guarantee now holds on refusal too).
+    if [[ "${VAULT_REMOTE_REFUSED:-0}" == "1" ]]; then
+        cfg=""
+        if config_remote_trusted; then cfg=$(config_get REMOTE) || cfg=""; fi
+        if [[ -n "$origin_url" ]]; then
+            if [[ -z "$cfg" || "$cfg" == "$origin_url" ]]; then
+                warn "The vault identity's proposal was refused — continuing with the current origin: $origin_url"
+                REMOTE="$origin_url"
+                return 0
+            fi
+        elif [[ -n "$cfg" ]]; then
+            REMOTE="$cfg"
+            remote_url_sane "$REMOTE" || return 1
+            if g remote add -- origin "$REMOTE" >/dev/null 2>&1; then
+                success "Remote 'origin' restored from the machine config: $REMOTE"
+                vault_conf_write
+                return 0
+            fi
+            error "Failed to add remote 'origin'"
+            return 1
+        fi
+        error "Remote 'origin' and the vault identity disagree — the card's proposal was refused"
+        warn "Fix: set one explicitly — ob-sync remote <url> — it records the decision and re-aligns origin, config and card"
+        return 1
+    fi
+
+    if [[ -n "$origin_url" ]]; then
+        return 0
     fi
     if [[ -z "$REMOTE" ]] && config_remote_trusted; then
         REMOTE=$(config_get REMOTE) || :
     fi
     if [[ -n "$REMOTE" ]]; then
-        if g remote add origin "$REMOTE" >/dev/null 2>&1; then
+        remote_url_sane "$REMOTE" || return 1
+        if g remote add -- origin "$REMOTE" >/dev/null 2>&1; then
             success "Remote 'origin' restored: $REMOTE"
             vault_conf_write
             return 0
@@ -2371,13 +2685,66 @@ rebase_onto_remote() {
 # @stdout  path to the candidate directory
 ##
 prepare_repair() {
-    local candidate url
+    local candidate url cfg org crc=0
     url=$(remote_url)
     if [[ -z "$url" ]]; then
         error "No remote repository configured"
         warn "Fix: ob-sync remote <url>  (or re-run: ob-sync init)"
         return 1
     fi
+    # The repair clone EXECUTES this URL — guard it (audit 2026-12-27).
+    # A card-sourced URL (marked by remote_url/bind_session_remote)
+    # faces the strict allowlist + confirmation; on refusal the
+    # operator's own record arbitrates.
+    if (( REMOTE_FROM_VAULT_CARD )); then
+        confirm_vault_remote "" "$url" || crc=$?
+        if (( crc )); then
+            cfg=""
+            if config_remote_trusted; then cfg=$(config_get REMOTE) || cfg=""; fi
+            if [[ -n "$cfg" ]]; then
+                # NOTE: prepare_repair returns the candidate path on
+                # STDOUT — notices must never go there.
+                (( SILENT_UI )) || printf '  [WARN] %s\n' "The vault identity's proposal was refused — repair continues with the machine-configured remote: $cfg" >&2
+                log "WARN: repair arbitration — card proposal refused, continuing with the machine-configured remote"
+                url="$cfg"
+                REMOTE="$cfg"
+                REMOTE_FROM_VAULT_CARD=0
+            else
+                VAULT_REMOTE_REFUSED=1
+                error "Repair needs a remote, and the vault identity's proposal was refused"
+                (( SILENT_UI )) || printf '  [WARN] %s\n' "Fix: set one explicitly — ob-sync remote <url> — then re-run the repair" >&2
+                return 1
+            fi
+        fi
+    fi
+    # A refusal from the reconciliation (veto set) gets the same
+    # arbitration as ensure_origin(): the operator's record decides —
+    # the current origin when the record agrees (or is silent), the
+    # record itself when origin is gone, and a CONFLICT between the two
+    # fails closed: repair never rebuilds from a remote the operator
+    # record contradicts (a hand-hijacked origin, the B9 class).
+    if [[ "${VAULT_REMOTE_REFUSED:-0}" == "1" ]]; then
+        org=""
+        org=$(g remote get-url origin 2>/dev/null) || org=""
+        cfg=""
+        if config_remote_trusted; then cfg=$(config_get REMOTE) || cfg=""; fi
+        if [[ -n "$org" && ( -z "$cfg" || "$cfg" == "$org" ) ]]; then
+            url="$org"
+            (( SILENT_UI )) || printf '  [WARN] %s\n' "The vault identity's proposal was refused — repair continues with the current origin" >&2
+            log "WARN: repair arbitration — card proposal refused, continuing with the current origin"
+        elif [[ -z "$org" && -n "$cfg" ]]; then
+            url="$cfg"
+            (( SILENT_UI )) || printf '  [WARN] %s\n' "The vault identity's proposal was refused — repair continues with the machine-configured remote: $cfg" >&2
+            log "WARN: repair arbitration — card proposal refused, continuing with the machine-configured remote"
+        else
+            error "Repair needs a remote, and the vault's remote state is unresolved (the current origin contradicts the operator record)"
+            (( SILENT_UI )) || printf '  [WARN] %s\n' "Fix: set one explicitly — ob-sync remote <url> — then re-run the repair" >&2
+            return 1
+        fi
+        REMOTE="$url"
+        REMOTE_FROM_VAULT_CARD=0
+    fi
+    remote_url_sane "$url" || return 1
     candidate=$(mktemp -d "${BACKUP_DIR}/repair-XXXXXX") || {
         # A fresh install may never have created the backup directory yet
         # (backups are born with the first backup/sync). Repair must not
@@ -2392,7 +2759,7 @@ prepare_repair() {
     # 9.6.3: net_clone — foreground + answerable prompts for humans,
     # watchdog + quiet for machines. The old watchdog-wrapped clone
     # froze the credential prompt on SIGTTIN (background process group).
-    if ! net_clone --single-branch --branch "$BRANCH" \
+    if ! net_clone --single-branch --branch "$BRANCH" -- \
             "$url" "$candidate/repo"; then
         rm -rf -- "$candidate"
         error "Clone failed (network, credentials, empty remote, or wrong branch '$BRANCH')"
@@ -5504,8 +5871,27 @@ cmd_init() {
         git -C "$VAULT" symbolic-ref HEAD "refs/heads/$BRANCH" \
             || { error "Failed to set branch '$BRANCH'"; return 1; }
 
-        g remote add origin "$REMOTE" 2>/dev/null \
-            || g remote set-url origin "$REMOTE" 2>/dev/null \
+        # The URL now reaches a live git command — guard it (audit
+        # 2026-12-27). A card-sourced REMOTE (bind_session_remote read
+        # it from this vault's own .ob-sync/config — e.g. a folder
+        # received from someone else) is a PROPOSAL from the vault
+        # itself: strict allowlist plus explicit confirmation; anything
+        # else only needs the baseline sanity guard.
+        if (( REMOTE_FROM_VAULT_CARD )); then
+            local adopt_rc=0
+            confirm_vault_remote "" "$REMOTE" || adopt_rc=$?
+            if (( adopt_rc )); then
+                # 1/2 (invalid, unanswerable) arm the session veto; a
+                # plain informed decline (3) just stops init here.
+                (( adopt_rc == 3 )) || VAULT_REMOTE_REFUSED=1
+                return 1
+            fi
+        else
+            remote_url_sane "$REMOTE" || return 1
+        fi
+
+        g remote add -- origin "$REMOTE" 2>/dev/null \
+            || g remote set-url -- origin "$REMOTE" 2>/dev/null \
             || { error "Failed to configure remote"; return 1; }
 
         info "Fetching remote history"
@@ -5535,14 +5921,20 @@ cmd_init() {
     else
         step "Cloning vault from remote"
         local detected="" adopted=0
+        # The clone URL is operator input (environment, machine config or
+        # the interactive answer — a vault that does not exist yet has no
+        # identity file), but it still reaches a git command line:
+        # baseline guard first (audit 2026-12-27), and the calls below
+        # pass it behind `--` so it can only ever be the repo operand.
+        remote_url_sane "$REMOTE" || return 1
         mkdir -p "$(dirname "$VAULT")" \
             || { error "Cannot create vault parent directory"; return 1; }
 
-        if ! net_clone --single-branch --branch "$BRANCH" \
+        if ! net_clone --single-branch --branch "$BRANCH" -- \
                 "$REMOTE" "$VAULT"; then
             warn "Clone of branch '$BRANCH' failed — trying the default branch"
             rm -rf -- "$VAULT"
-            if ! net_clone "$REMOTE" "$VAULT"; then
+            if ! net_clone -- "$REMOTE" "$VAULT"; then
                 rm -rf -- "$VAULT"
                 error "Clone failed — check URL, network and credentials"
                 return 1
@@ -5798,6 +6190,11 @@ cmd_remote() {
         return 0
     fi
 
+    # An explicit `ob-sync remote <url>` is operator intent — no extra
+    # confirmation — but the URL still faces the baseline guard before
+    # any git command sees it (audit 2026-12-27).
+    remote_url_sane "$url" || return 1
+
     REMOTE="$url"
     if config_set REMOTE "$url"; then
         success "Remote saved to $CONFIG_FILE"
@@ -5808,14 +6205,19 @@ cmd_remote() {
 
     if [[ -d "$VAULT/.git" ]]; then
         if g remote get-url origin >/dev/null 2>&1; then
-            g remote set-url origin "$url" \
+            g remote set-url -- origin "$url" \
                 || { error "Failed to update 'origin' in the vault"; return 1; }
         else
-            g remote add origin "$url" \
+            g remote add -- origin "$url" \
                 || { error "Failed to add 'origin' to the vault"; return 1; }
         fi
         success "Vault 'origin' updated"
     fi
+
+    # An explicit `remote <url>` IS the resolution of any refused
+    # proposal: the operator just decided, so the session veto lifts and
+    # the card is re-written in lockstep below.
+    VAULT_REMOTE_REFUSED=0
 
     # Keep the vault's identity card in lockstep with origin — it is the
     # copy that travels to every other device.
@@ -6932,9 +7334,12 @@ cmd_help() {
     cron [sub]            Scheduled syncs: status (default), install <sched>
                           [HH:MM], show, uninstall
     edit-conf             Edit the config file in \$EDITOR (starter created)
-    update                Check the latest GitHub release and self-update the
-                          installed tool (runs automatically on interactive
-                          launch; offline prints a notice and continues)
+    update [-y]           Check the latest GitHub release and self-update the
+                          installed tool — the download is verified against
+                          the release's published SHA-256 and confirmed
+                          before the swap; -y/--yes skips the confirmation
+                          (runs automatically on interactive launch; offline
+                          prints a notice and continues)
     menu                  Launch the interactive menu
     log [n]               Show the last n log entries (default: 20)
                           (add --json for a machine-readable document)
@@ -6980,9 +7385,16 @@ cmd_help() {
                           Written by init/remote, committed with the vault,
                           and traveling to every clone — a new device is
                           ready to run without re-asking for the remote.
-                          A lost 'origin' is restored from it, and on
-                          disagreement the file (the copy that traveled
-                          with the vault) wins over a stale local origin.
+                          A lost 'origin' is restored after an explicit
+                          confirmation (or from the operator's machine
+                          config, never silently from the card); on
+                          disagreement the file can only PROPOSE: the
+                          exact old and new URL are shown, an interactive
+                          yes applies the change, an interactive no keeps
+                          the current origin — and unattended runs (cron,
+                          --json) refuse the change and defer to the
+                          operator's record, failing closed only on a
+                          genuine conflict.
                           Device settings (pinned path, backups) stay in
                           OBS_CONFIG and never travel; credentials never
                           belong in this file.
@@ -7038,6 +7450,18 @@ cmd_version() {
 #     before anything on disk is touched; the swap is an atomic
 #     same-filesystem mv, so even a mid-update kill leaves either the
 #     old or the new tool — never a broken one.
+#   · VERIFIED against the release (audit 2026-12-27): the SHA-256
+#     checksum published next to the asset (ob-sync.sha256, fetched
+#     from OB_UPDATE_URL + ".sha256") must match the download before
+#     anything is staged, installed or executed. A mismatch, or a
+#     missing/unparsable checksum file, halts the update and the old
+#     version keeps running — fail closed.
+#   · CONFIRMED before the swap (audit 2026-12-27): both versions are
+#     shown and an explicit answer installs; -y/--yes (ASSUME_YES) is
+#     the automation path; EOF (cron, pipes) fails closed; a declined
+#     prompt keeps the current version. The explicit `update` command
+#     exits nonzero on a failed verification; the launch-path check
+#     stays advisory (the run continues on the old version).
 #   · Offline is a normal state, not an error: curl exit 6/7/28 (DNS,
 #     refused, timeout) prints a bilingual notice and the run continues.
 #   · A copy inside a git checkout is NEVER overwritten (that would
@@ -7047,7 +7471,8 @@ cmd_version() {
 #     stdout is a TTY (or OB_FORCE_UPDATE_CHECK=1 / the explicit
 #     `update` command). --json output is never polluted.
 #   · Knobs: OB_NO_SELFUPDATE=1 kills the feature (CI/tests),
-#     OB_UPDATE_URL overrides the release URL (tests use file://),
+#     OB_UPDATE_URL overrides the release URL (tests use file://, the
+#     checksum then comes from the same path + ".sha256"),
 #     OB_UPDATE_CONNECT_TIMEOUT (default 3) and OB_UPDATE_MAX_TIME
 #     (default 25) bound the curl calls.
 ob_self_update_check() {
@@ -7068,6 +7493,13 @@ ob_self_update_check() {
     # A --json run is a machine document — update chatter must never
     # touch its stdout, so such runs skip the check entirely.
     [[ " $* " == *" --json "* ]] && return 0
+    # -y/--yes is the documented automation path for the update
+    # confirmation below; it is accepted before or after the command,
+    # exactly like every other prompt flag.
+    local _a
+    for _a in "$@"; do
+        [[ "$_a" == "-y" || "$_a" == "--yes" ]] && ASSUME_YES=1
+    done
 
     command -v curl >/dev/null 2>&1 || {
         (( force )) && printf '[ob-sync] self-update needs curl — skipping\n' >&2
@@ -7136,8 +7568,74 @@ ob_self_update_check() {
     if [[ ! -w "$dir" || ! -w "$target" ]]; then
         rm -f "$tmp"
         printf '[ob-sync] v%s is available — %s is not writable; update manually:\n' "$newver" "$target" >&2
-        printf '  curl -fsSL -o %q https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/latest/download/ob-sync && chmod +x %q\n' "$target" "$target" >&2
+        printf '  1) curl -fsSL -o %q https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/latest/download/ob-sync\n' "$target" >&2
+        printf '  2) verify it: curl -fsSL https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/latest/download/ob-sync.sha256   (sha256sum -c)\n' >&2
+        printf '  3) chmod +x %q\n' "$target" >&2
         return 0
+    fi
+
+    # Verified download (audit 2026-12-27): the release publishes the
+    # SHA-256 of its asset right next to it (ob-sync.sha256). The
+    # checksum is fetched from the same base URL as the script
+    # (OB_UPDATE_URL + ".sha256", so file:// test fixtures work the
+    # same way), and a mismatch — or a missing/unparsable checksum
+    # file — halts the update BEFORE anything is staged, installed or
+    # executed. The old version stays, untouched and running. Fail
+    # closed: "could not verify" is treated exactly like "did not
+    # match".
+    local sum_url sum_tmp sum_expected sum_actual sum_rc=0
+    sum_url="${OB_UPDATE_URL:-https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/latest/download/ob-sync}.sha256"
+    sum_tmp=$(mktemp "${TMPDIR:-/tmp}/ob-sync.sum.XXXXXX") 2>/dev/null || sum_tmp=""
+    if [[ -z "$sum_tmp" ]]; then
+        rm -f "$tmp"
+        printf '[ob-sync] update check: cannot create a temp file for the checksum — nothing was installed\n' >&2
+        (( force )) && return 1
+        return 0
+    fi
+    curl -fsSL --connect-timeout "${OB_UPDATE_CONNECT_TIMEOUT:-3}" \
+         --max-time "${OB_UPDATE_MAX_TIME:-25}" \
+         -o "$sum_tmp" "$sum_url" || sum_rc=$?
+    if (( sum_rc )); then
+        rm -f "$tmp" "$sum_tmp"
+        printf '[ob-sync] update check: cannot download the release checksum (curl rc=%s) — nothing was installed\n' "$sum_rc" >&2
+        (( force )) && return 1
+        return 0
+    fi
+    sum_expected=$(head -n 1 "$sum_tmp" | awk '{print $1}')
+    rm -f "$sum_tmp"
+    if [[ ! "$sum_expected" =~ ^[0-9a-f]{64}$ ]]; then
+        rm -f "$tmp"
+        printf '[ob-sync] update check: the release checksum file is malformed — nothing was installed\n' >&2
+        (( force )) && return 1
+        return 0
+    fi
+    sum_actual=$(sha256_of "$tmp")
+    if [[ -z "$sum_actual" || "$sum_actual" != "$sum_expected" ]]; then
+        rm -f "$tmp"
+        printf '[ob-sync] update check: SHA-256 MISMATCH — the downloaded release is not what GitHub published; nothing was installed or run\n' >&2
+        (( force )) && return 1
+        return 0
+    fi
+
+    # Both versions on the record, then an explicit answer (audit
+    # 2026-12-27). -y/--yes (ASSUME_YES) is the automation path; an
+    # interactive session asks; EOF (cron, piped stdin) fails closed
+    # and names the flag; a declined prompt keeps the current version.
+    if (( ! ASSUME_YES )); then
+        local reply="" read_rc=0
+        printf '[ob-sync] v%s is available (installed: v%s, sha256 verified)\n' "$newver" "$VERSION" >&2
+        read -r -p '[ob-sync] Install the new version? [y/N]: ' reply || read_rc=$?
+        if (( read_rc )); then
+            rm -f "$tmp"
+            printf '[ob-sync] update not confirmed (non-interactive) — keeping v%s; pass -y/--yes for unattended updates\n' "$VERSION" >&2
+            (( force )) && return 1
+            return 0
+        fi
+        if [[ ! "$reply" =~ ^[Yy]([Ee][Ss])?$ ]]; then
+            rm -f "$tmp"
+            printf '[ob-sync] update declined — keeping v%s\n' "$VERSION" >&2
+            return 0
+        fi
     fi
 
     # Stage on the SAME filesystem, then one atomic mv: a kill at any
@@ -7247,7 +7745,7 @@ dispatch() {
         config)       cmd_config ;;
         cron)         cmd_cron "$@" ;;
         edit-conf)    cmd_edit_conf ;;
-        update|self-update) ob_self_update_check update ;;
+        update|self-update) ob_self_update_check update "$@" ;;
         diff)         require_git && require_vault && cmd_diff ;;
         history)      require_git && require_vault && cmd_history "$@" ;;
 
@@ -7319,10 +7817,15 @@ main() {
     # Self-update on launch (9.6.0): an interactive run refreshes the
     # installed tool from the latest release BEFORE it starts working;
     # an offline machine gets a bilingual notice and continues with what
-    # it has. Runs once per process (sentinel inside) — the explicit
-    # `update` command re-enters through dispatch() without a second
-    # download, and the help/version short-circuits above stay instant.
-    ob_self_update_check "$@"
+    # it has. Runs once per process (sentinel inside); the help/version
+    # short-circuits above stay instant. The EXPLICIT `update` command
+    # is excluded here: it runs the check through dispatch(), where the
+    # exit code reaches the caller — a failed verification must never be
+    # swallowed by this advisory launch call (audit 2026-12-27).
+    case "${1:-}" in
+        update|self-update) ;;
+        *) ob_self_update_check "$@" ;;
+    esac
     # `log` reads the activity log itself: creating (init_log) or
     # stamping (the invoked row below) it here would answer a fresh
     # machine with ob-sync's own self-row instead of the documented

@@ -91,7 +91,14 @@ La mayoría se rinde y reza. **Tú no tienes por qué.**
 
 ```bash
 pkg install curl
-curl -fsSL https://raw.githubusercontent.com/CheginiSoroush/obsidian-sync-scripts/main/mobile/install.sh | bash
+
+# Download the pinned release (v9.6.4), verify its SHA-256, then install —
+# nothing becomes executable before the checksum matches:
+cd "$PREFIX/bin" && \
+curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.4/ob-sync && \
+curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.4/ob-sync.sha256 && \
+sha256sum -c ob-sync.sha256 && \
+chmod +x ob-sync
 
 ob-sync doctor     # 1. Verify the environment
 ob-sync init       # 2. Clone or adopt your vault (asks for your GitHub repo URL)
@@ -108,8 +115,24 @@ cd obsidian-sync-scripts
 ob-sync init && ob-sync sync   # init asks for your GitHub repo URL
 ```
 
+Alternativa sin clonar — mismo release fijado, misma verificación de checksum:
+
+```bash
+# Linux
+mkdir -p ~/.local/bin && cd ~/.local/bin && \
+curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.4/ob-sync && \
+curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.4/ob-sync.sha256 && \
+sha256sum -c ob-sync.sha256 && chmod +x ob-sync
+
+# macOS (shasum en lugar de sha256sum)
+mkdir -p ~/.local/bin && cd ~/.local/bin && \
+curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.4/ob-sync && \
+curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.4/ob-sync.sha256 && \
+shasum -a 256 -c ob-sync.sha256 && chmod +x ob-sync
+```
+
 > [!WARNING]
-> Conectar los instaladores a `bash` con una tubería es cómodo pero ciego. Si prefieres inspeccionar antes de ejecutar, revisa primero [`mobile/install.sh`](mobile/install.sh) o [`desktop/install.sh`](desktop/install.sh), o usa el método `git clone` de arriba.
+> El antiguo comando `curl … | bash` se eliminó a propósito: mandar un script directo al shell ejecuta lo que haya llegado, verificado o no. Cada ruta de instalación de arriba descarga un **tag de release fijado** y comprueba su SHA-256 antes de ejecutar nada. Para el instalador completo (chequeo de dependencias, ayuda de PATH) usa el método `git clone` de arriba — o revisa primero [`mobile/install.sh`](mobile/install.sh) / [`desktop/install.sh`](desktop/install.sh) y ejecuta exactamente el archivo que leíste.
 
 ### ✨ Cómo se ve una sincronización exitosa
 

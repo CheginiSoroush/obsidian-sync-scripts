@@ -91,7 +91,14 @@
 
 ```bash
 pkg install curl
-curl -fsSL https://raw.githubusercontent.com/CheginiSoroush/obsidian-sync-scripts/main/mobile/install.sh | bash
+
+# Download the pinned release (v9.6.4), verify its SHA-256, then install —
+# nothing becomes executable before the checksum matches:
+cd "$PREFIX/bin" && \
+curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.4/ob-sync && \
+curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.4/ob-sync.sha256 && \
+sha256sum -c ob-sync.sha256 && \
+chmod +x ob-sync
 
 ob-sync doctor     # 1. Verify the environment
 ob-sync init       # 2. Clone or adopt your vault (asks for your GitHub repo URL)
@@ -108,8 +115,24 @@ cd obsidian-sync-scripts
 ob-sync init && ob-sync sync   # init asks for your GitHub repo URL
 ```
 
+بدون clone — همان ریلیز پین‌شده، همان بررسی چک‌سام:
+
+```bash
+# Linux
+mkdir -p ~/.local/bin && cd ~/.local/bin && \
+curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.4/ob-sync && \
+curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.4/ob-sync.sha256 && \
+sha256sum -c ob-sync.sha256 && chmod +x ob-sync
+
+# macOS (به‌جای sha256sum از shasum استفاده کنید)
+mkdir -p ~/.local/bin && cd ~/.local/bin && \
+curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.4/ob-sync && \
+curl -fsSLO https://github.com/CheginiSoroush/obsidian-sync-scripts/releases/download/v9.6.4/ob-sync.sha256 && \
+shasum -a 256 -c ob-sync.sha256 && chmod +x ob-sync
+```
+
 > [!WARNING]
-> پایپ کردن اسکریپت نصب به داخل `bash` راحت است اما کورکورانه است. اگر ترجیح می‌دهید قبل از اجرا نگاهی به کد بیندازید، اول [`mobile/install.sh`](mobile/install.sh) یا [`desktop/install.sh`](desktop/install.sh) را مرور کنید یا از روش `git clone` بالا استفاده کنید.
+> دستور قدیمی `curl … | bash` عمداً حذف شده: پایپ کردن اسکریپت مستقیم داخل شل یعنی اجرای هر چه رسیده، چه تأیید شده باشد چه نه. هر مسیر نصب بالا یک **تگ ریلیز پین‌شده** دانلود می‌کند و قبل از اجرا SHA-256 آن را بررسی می‌کند. برای نصب‌کنندهٔ کامل (بررسی وابستگی‌ها، راهنمای PATH) از روش `git clone` بالا استفاده کنید — یا اول [`mobile/install.sh`](mobile/install.sh) / [`desktop/install.sh`](desktop/install.sh) را مرور کنید و دقیقاً همان فایلی را که خوانده‌اید اجرا کنید.
 
 ### ✨ همگام‌سازی موفق چه شکلی دارد
 

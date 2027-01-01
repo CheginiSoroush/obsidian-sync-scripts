@@ -606,14 +606,17 @@ cp "$OB_SRC" "$BIN8"; chmod 755 "$BIN8"
 # never hardcode the tool's version: read it, test against CUR→NEXT
 CUR_VER=$(sed -n 's/^readonly VERSION="\([^"]*\)".*/\1/p' "$OB_SRC")
 NEXT_VER=$(awk -F. -v OFS=. '{ $NF = $NF + 1; print }' <<< "$CUR_VER")
-mk_payload() { # dir version
+mk_payload() { # dir version — release asset + its published SHA-256 sidecar
     mkdir -p "$1"
     { printf '#!/usr/bin/env bash\nreadonly VERSION="%s"\nprintf "ob-sync %s\\n"\n' "$2" "$2"; } > "$1/ob-sync"
     chmod 755 "$1/ob-sync"
+    sha256sum "$1/ob-sync" | awk '{print $1"  ob-sync"}' > "$1/ob-sync.sha256"
 }
-# M10a — strictly-newer release upgrades the installed copy
+# M10a — strictly-newer VERIFIED release upgrades the installed copy
+# (2026-12-27 audit: the published SHA-256 must match, and an unattended
+# run confirms via -y — the automation path for the new prompt)
 mk_payload "$SB/pnext" "$NEXT_VER"
-env -u OB_NO_SELFUPDATE OB_UPDATE_URL="file://$SB/pnext/ob-sync" "$BIN8" update >"$SB/m10a.log" 2>&1; m10a=$?
+env -u OB_NO_SELFUPDATE OB_UPDATE_URL="file://$SB/pnext/ob-sync" "$BIN8" update -y >"$SB/m10a.log" 2>&1; m10a=$?
 if [[ "$m10a" == "0" ]] && grep -qF "updated v$CUR_VER → v$NEXT_VER" "$SB/m10a.log" \
    && grep -qF "readonly VERSION=\"$NEXT_VER\"" "$BIN8"; then
     ok "M10a: file:// upgrade v$CUR_VER → v$NEXT_VER applied atomically"

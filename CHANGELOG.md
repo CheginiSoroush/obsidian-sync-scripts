@@ -4,6 +4,61 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versioning follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — Security hardening (2026-12-27 audit)
+
+Three findings from the 2026-12-27 security audit, closed together: the
+vault identity file could rewire the git remote silently, the
+self-update installed whatever it downloaded, and the installers (and
+the README that recommended piping them into `bash`) pulled the moving
+`main` branch.
+
+### Fixed
+
+- **A prepared vault could silently re-point `origin`** — the vault
+  identity card (`<vault>/.ob-sync/config`) travels with shared vaults,
+  and `vault_conf_reconcile()` applied a differing REMOTE with a bare
+  `git remote set-url`: receiving a "ready" or shared vault meant the
+  next sync would push your notes at whatever repository the card
+  named. The card can now only PROPOSE: a remote change (or a restore
+  of a missing origin) passes a strict allowlist — `https://`,
+  `git@<host>:<path>` and `ssh://` only — and an explicit confirmation
+  showing the exact old and new URL, defaulting to NO. An informed
+  interactive decline keeps the current origin and syncs against it;
+  every other refusal (invalid URL, cron, `--json`, EOF stdin) defers
+  to the operator's own record: the run continues against the current
+  origin when the trusted machine config agrees with it (or is
+  silent), restores the origin FROM THE RECORD when origin is gone,
+  and fails closed only when the two genuinely conflict (a
+  hand-hijacked origin) — so the 9.4.1 anti-cross-vault guarantee now
+  holds on refusal too. `-y` does NOT wave a remote change through,
+  and a remote that already matches the card stays exactly as silent
+  as before.
+- **Remote URLs are guarded wherever they reach a git command line**
+  (`remote add`/`set-url`, init's adopt-link and clone, repair's
+  re-clone, `ob-sync remote <url>`): dash-prefixed payloads (git
+  option injection, e.g. `-oProxyCommand=…`), whitespace/control
+  characters and transport-executing forms like `ext::` and `fd::` are
+  refused with the reason, and every remote `add`/`set-url`/`clone`
+  passes the URL behind `--` so it can only ever be an operand.
+- **The self-update verified nothing it downloaded** — the release
+  publishes a SHA-256 next to the asset, but the updater trusted
+  heuristics (shebang, `bash -n`, embedded VERSION) and swapped itself
+  in without asking. Now: the checksum file is fetched from the same
+  base URL (`OB_UPDATE_URL` + `.sha256`) and must match before
+  anything is staged, installed or executed — mismatch, missing or
+  malformed checksum halts the update and the old version keeps
+  running; both versions are shown and an explicit answer installs,
+  with `-y/--yes` as the automation path. The explicit `update`
+  command exits nonzero on a failed verification instead of reporting
+  success.
+- **Installers pulled the moving `main` branch** — `desktop/install.sh`
+  and `mobile/install.sh` now download a pinned release tag
+  (`v9.6.4`) and verify the SHA-256 sidecar before installing; a
+  tampered download is refused and nothing is written. The READMEs (en/
+  es/fa) and the docs site no longer recommend `curl … | bash`: every
+  documented install path downloads a pinned release and checks its
+  checksum first.
+
 ## [9.6.4] — Found by the marathon
 
 Three field bugs surfaced by a real-terminal test marathon: a new
